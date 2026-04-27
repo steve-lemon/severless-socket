@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { StaticTokenAuthenticator } from "./auth.js";
+import { ProfileBusinessHandler, type BusinessHandler, type BusinessHook } from "./business.js";
 import { SessionStorageSupport, StorageNotFoundError, type SessionRecord, type StorageSupportable } from "./storage.js";
 import type {
   Authenticator,
@@ -14,6 +15,8 @@ import type {
   TransferState
 } from "./types.js";
 import { ConsoleStructuredLogger, createLogEvent, type StructuredLogger } from "./logger.js";
+import { ProfileStorageSupport } from "./storage.js";
+import type { Profile } from "../domain/profile.js";
 import {
   asNumber,
   asOptionalString,
@@ -237,6 +240,7 @@ export class ServerRuntime {
   private readonly connections = new Map<string, RuntimeConnection>();
   private readonly authenticator: Authenticator;
   private readonly logger: StructuredLogger;
+  private readonly businessHandlers: BusinessHandler[];
 
   constructor(
     private readonly config: ServerConfig,
@@ -244,11 +248,17 @@ export class ServerRuntime {
       authenticator?: Authenticator;
       logger?: StructuredLogger;
       sessionStorage?: StorageSupportable<SessionRecord>;
+      profileStorage?: StorageSupportable<Profile>;
+      businessHandlers?: BusinessHandler[];
     } = {}
   ) {
     this.authenticator = options.authenticator ?? new StaticTokenAuthenticator();
     this.logger = options.logger ?? new ConsoleStructuredLogger();
     this.sessionStore = new SessionStore(config, options.sessionStorage ?? new SessionStorageSupport());
+    const defaultProfileHandler = new ProfileBusinessHandler(
+      options.profileStorage ?? (new ProfileStorageSupport() as unknown as StorageSupportable<Profile>)
+    );
+    this.businessHandlers = options.businessHandlers ?? [defaultProfileHandler];
   }
 
   openConnection(socket: SocketAdapter): RuntimeConnection {
@@ -630,20 +640,49 @@ export class ServerRuntime {
     const payload = asRecord(envelope.payload);
     const action = asOptionalString(payload.action) ?? "echo";
     const mode = normalizeDeliveryMode(payload.mode);
+    const correlationId = envelope.requestId ?? messageId;
     if (mode === "ack-required") {
       this.send(connection, {
         type: "ack",
         sessionId: session.sessionId,
-        requestId: messageId,
+        requestId: correlationId,
         messageId: `ack-${randomUUID()}`,
         timestamp: Date.now(),
         payload: { accepted: true }
       }, traceId);
     }
+    const businessHandler = this.businessHandlers.find((handler) => handler.canHandle(action));
+    if (businessHandler) {
+      const result = await businessHandler.handle({
+        session,
+        action,
+        payload
+      });
+      this.send(connection, {
+        type: "response",
+        sessionId: session.sessionId,
+        requestId: correlationId,
+        messageId: `res-${randomUUID()}`,
+        timestamp: Date.now(),
+        payload: {
+          action,
+          mode,
+          serverTime: Date.now(),
+          contextIsStateless: true,
+          data: result.data
+        }
+      }, traceId);
+
+      for (const hook of result.hooks ?? []) {
+        this.broadcastHookToSession(session.sessionId, hook, traceId);
+      }
+      return;
+    }
+
     this.send(connection, {
       type: "response",
       sessionId: session.sessionId,
-      requestId: messageId,
+      requestId: correlationId,
       messageId: `res-${randomUUID()}`,
       timestamp: Date.now(),
       payload: {
@@ -753,6 +792,21 @@ export class ServerRuntime {
       return undefined;
     }
     return session;
+  }
+
+  private broadcastHookToSession(sessionId: string, hook: BusinessHook, traceId: string): void {
+    for (const connection of this.connections.values()) {
+      if (connection.sessionId !== sessionId) {
+        continue;
+      }
+      this.send(connection, {
+        type: "business.hook",
+        sessionId,
+        messageId: `hook-${randomUUID()}`,
+        timestamp: Date.now(),
+        payload: hook
+      }, traceId);
+    }
   }
 
   private send(connection: RuntimeConnection, envelope: Envelope, traceId?: string): void {

@@ -85,3 +85,31 @@ export class SessionStorageSupport extends InMemoryNoSqlStorage<SessionRecord> {
     };
   }
 }
+
+export interface ProfileRecord extends Model {
+  id: string;
+  type: "profile";
+  displayName: string;
+  bio?: string;
+  updatedAt: number;
+}
+
+export class ProfileStorageSupport extends InMemoryNoSqlStorage<ProfileRecord> {
+  bodyToModel(body: Partial<ProfileRecord>, throwable = true): ProfileRecord {
+    const id = body.id ?? randomUUID();
+    const displayName = body.displayName ?? id;
+    const updatedAt = body.updatedAt ?? Date.now();
+
+    if (throwable && !displayName) {
+      throw new Error("ProfileRecord.displayName is required.");
+    }
+
+    return {
+      id,
+      type: "profile",
+      displayName,
+      bio: body.bio ?? "",
+      updatedAt
+    };
+  }
+}

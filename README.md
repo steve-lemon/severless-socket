@@ -44,8 +44,14 @@
 │   ├── module-spec.md
 │   └── test-scenarios.md
 ├── src/
+│   ├── client/
+│   │   ├── profile-client.ts
+│   │   ├── profile-client.spec.ts
+│   │   ├── session-layer.ts
+│   │   └── types.ts
 │   ├── core/
 │   │   ├── auth.ts
+│   │   ├── business.ts
 │   │   ├── config.ts
 │   │   ├── conformance.ts
 │   │   ├── logger.ts
@@ -53,6 +59,8 @@
 │   │   ├── runtime.ts
 │   │   ├── storage.ts
 │   │   └── types.ts
+│   ├── domain/
+│   │   └── profile.ts
 │   ├── conformance.spec.ts
 │   ├── mock-server.spec.ts
 │   ├── mock-server.ts
@@ -74,6 +82,10 @@
   구현 기준이 되는 시나리오 기반 테스트 케이스 목록
 - [src/core/runtime.ts](/Users/dujung/Documents/ServerlessSocket/src/core/runtime.ts)
   mock과 실제 구현이 공유할 수 있는 서버 런타임 코어
+- [src/client/session-layer.ts](/Users/dujung/Documents/ServerlessSocket/src/client/session-layer.ts)
+  웹소켓 연결, 세션 복구, request-response, hook 수신을 담당하는 클라이언트 핵심 레이어
+- [src/client/profile-client.ts](/Users/dujung/Documents/ServerlessSocket/src/client/profile-client.ts)
+  `getProfile` / `setProfile` 비즈니스 API 레이어
 - [src/core/storage.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.ts)
   `Model`, `StorageSupportable`, 메모리형 NoSQL 저장소 구현
 - [src/mock-server.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.ts)
@@ -144,6 +156,7 @@ npm run spec
 - 시나리오 기준: [src/test-scenarios.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.ts)
 - 시나리오 카탈로그 검증: [src/test-scenarios.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.spec.ts)
 - mock 서버 통합 검증: [src/mock-server.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.spec.ts)
+- 클라이언트 비즈니스/세션 레이어 검증: [src/client/profile-client.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/profile-client.spec.ts)
 - conformance 검증: [src/conformance.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/conformance.spec.ts)
 - 저장소 계약 검증: [src/core/storage.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.spec.ts)
 
