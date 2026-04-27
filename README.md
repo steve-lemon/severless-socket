@@ -1,0 +1,170 @@
+# ServerlessSocket
+
+서버리스 환경에 맞는 웹소켓 클라이언트 모듈을 설계하고 검증하기 위한 TypeScript 기반 프로젝트.
+
+이 저장소의 현재 목적:
+
+- 서버리스 친화형 웹소켓 클라이언트 SDK의 스펙 정리
+- 실제 서버와 최대한 비슷하게 동작하는 mock 서버 제공
+- mock 서버와 실제 서버를 같은 기준으로 비교할 수 있는 conformance 기반 마련
+- 세션, 인증, 패킷 분할, 재연결, NoSQL 저장소 계약을 구현 전 단계에서 고정
+
+## 핵심 개념
+
+- `유저`: 인증 토큰을 제공할 수 있는 실제 사용자
+- `클라이언트`: 이 모듈을 이용해 유저의 세션과 연결을 유지하는 실행 주체
+- `세션`: 인증 이후 유저가 서버와 연결된 논리 상태
+- `연결`: 웹소켓 물리 연결. 연결마다 새로운 `connectionId`가 생기며, 종료 후 재사용할 수 없음
+
+이 프로젝트는 연결과 세션을 분리해서 다룹니다. 재연결은 기존 연결 재사용이 아니라, 새 연결을 만들고 기존 세션을 복구하는 흐름을 전제로 합니다.
+
+## 현재 범위
+
+현재 저장소에는 아래가 포함되어 있습니다.
+
+- auth token 기반 세션 생성/복구가 가능한 mock 서버
+- `4KB` 기본 패킷 제한과 자동 chunk 분할 처리
+- 구조화 로그 기반 mock/real 비교 틀
+- `StorageSupportable` 기반 NoSQL 스타일 저장소 추상화
+- 시나리오 카탈로그와 자동 spec
+
+아직 포함되지 않은 것:
+
+- 실제 브라우저/Node 클라이언트 SDK 본체
+- 실제 클라우드 저장소 adapter 구현
+- 실제 프로덕션 서버 adapter 구현
+
+## 프로젝트 구조
+
+```txt
+.
+├── docs/
+│   ├── conformance.md
+│   ├── mock-server.md
+│   ├── module-spec.md
+│   └── test-scenarios.md
+├── src/
+│   ├── core/
+│   │   ├── auth.ts
+│   │   ├── config.ts
+│   │   ├── conformance.ts
+│   │   ├── logger.ts
+│   │   ├── packet.ts
+│   │   ├── runtime.ts
+│   │   ├── storage.ts
+│   │   └── types.ts
+│   ├── conformance.spec.ts
+│   ├── mock-server.spec.ts
+│   ├── mock-server.ts
+│   ├── test-scenarios.spec.ts
+│   └── test-scenarios.ts
+├── package.json
+└── tsconfig.json
+```
+
+## 주요 파일
+
+- [docs/module-spec.md](/Users/dujung/Documents/ServerlessSocket/docs/module-spec.md)
+  프로젝트의 상위 스펙, 용어, 프로토콜, 설계 원칙
+- [docs/mock-server.md](/Users/dujung/Documents/ServerlessSocket/docs/mock-server.md)
+  mock 서버 동작, 실행법, 패킷 정책
+- [docs/conformance.md](/Users/dujung/Documents/ServerlessSocket/docs/conformance.md)
+  mock 서버와 실제 서버를 어떻게 같은 기준으로 비교할지에 대한 문서
+- [docs/test-scenarios.md](/Users/dujung/Documents/ServerlessSocket/docs/test-scenarios.md)
+  구현 기준이 되는 시나리오 기반 테스트 케이스 목록
+- [src/core/runtime.ts](/Users/dujung/Documents/ServerlessSocket/src/core/runtime.ts)
+  mock과 실제 구현이 공유할 수 있는 서버 런타임 코어
+- [src/core/storage.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.ts)
+  `Model`, `StorageSupportable`, 메모리형 NoSQL 저장소 구현
+- [src/mock-server.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.ts)
+  WebSocket 기반 mock 서버 엔트리포인트
+
+## 저장소 계약
+
+서버 저장은 기본적으로 NoSQL 스타일 문서 저장을 전제로 하며, 아래 계약을 공유합니다.
+
+```ts
+export interface Model {
+  id?: string;
+  type?: string;
+}
+
+export interface StorageSupportable<T extends Model> {
+  get(id: string, throwable?: boolean): Promise<T>;
+  set(id: string, model: T): Promise<T>;
+  bodyToModel(body: Partial<T>, throwable?: boolean): T;
+}
+```
+
+현재 mock 구현은 메모리 기반 `SessionStorageSupport`를 사용하고, 실제 서버는 같은 인터페이스를 구현하는 저장소 adapter로 교체하는 구조입니다.
+
+## 실행
+
+의존성 설치:
+
+```bash
+npm install
+```
+
+타입 체크:
+
+```bash
+npm run check
+```
+
+빌드:
+
+```bash
+npm run build
+```
+
+mock 서버 실행:
+
+```bash
+npm run start:mock
+```
+
+개발 모드:
+
+```bash
+npm run dev
+```
+
+전체 spec 실행:
+
+```bash
+npm run spec
+```
+
+## 검증 전략
+
+이 프로젝트는 문서와 코드 둘 다 검증 대상으로 봅니다.
+
+- 구현 규칙: [docs/module-spec.md](/Users/dujung/Documents/ServerlessSocket/docs/module-spec.md)
+- 시나리오 기준: [src/test-scenarios.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.ts)
+- 시나리오 카탈로그 검증: [src/test-scenarios.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.spec.ts)
+- mock 서버 통합 검증: [src/mock-server.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.spec.ts)
+- conformance 검증: [src/conformance.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/conformance.spec.ts)
+- 저장소 계약 검증: [src/core/storage.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.spec.ts)
+
+## conformance 방향
+
+mock 서버와 실제 서버는 같은 시나리오와 같은 로그 계약으로 비교합니다.
+
+- 공통 프로토콜
+- 공통 이벤트/에러 의미
+- 공통 구조화 로그 스키마 `serverless-socket-log/v1`
+- 공통 시나리오 spec
+
+실제 서버 endpoint가 준비되면 `REAL_SERVER_URL`을 지정해서 opt-in 비교가 가능합니다.
+
+```bash
+REAL_SERVER_URL=wss://example.com/ws npm run spec
+```
+
+## 다음 추천 단계
+
+1. 실제 클라이언트 SDK 골격 추가
+2. `StorageSupportable<SessionRecord>`용 실제 NoSQL adapter 초안 추가
+3. `AUTH-003`, `CONN-003`, `PACK-004`, `RELY-003` 시나리오를 실제 spec로 확장
+4. 실제 서버 adapter와 mock 서버를 같은 conformance suite로 비교
