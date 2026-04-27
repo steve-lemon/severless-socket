@@ -155,8 +155,9 @@ test("mock server rejects incoming packets that exceed the configured max size",
       );
 
       const error = await waitForMessage(received, "error");
-      assert.equal(error.payload.code, "packet.too_large");
-      assert.match(String(error.payload.message), /exceeds max 4096 bytes/);
+      assert.equal(error.payload.code, "413");
+      assert.equal(error.payload.name, "PACKET_TOO_LARGE");
+      assert.match(String(error.payload.message), /^413 PACKET_TOO_LARGE - .* @handleIncoming\(\)$/);
     });
   } finally {
     stopProcess(server);

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { StaticTokenAuthenticator } from "./auth.js";
 import { ProfileBusinessHandler, type BusinessHandler, type BusinessHook } from "./business.js";
+import { SocketError } from "./errors.js";
 import { SessionStorageSupport, StorageNotFoundError, type SessionRecord, type StorageSupportable } from "./storage.js";
 import type {
   Authenticator,
@@ -325,13 +326,33 @@ export class ServerRuntime {
     const packetBytes = byteLength(text);
 
     if (packetBytes > this.config.maxPacketBytes) {
-      this.sendError(connection, undefined, "packet.too_large", `Packet size ${packetBytes} bytes exceeds max ${this.config.maxPacketBytes} bytes. Use chunk.send or reduce payload size.`);
+      this.sendError(
+        connection,
+        undefined,
+        new SocketError({
+          statusCode: 413,
+          nameCode: "PACKET_TOO_LARGE",
+          message: `Packet size ${packetBytes} bytes exceeds max ${this.config.maxPacketBytes} bytes. Use chunk.send or reduce payload size.`,
+          functionName: "handleIncoming",
+          retryable: false
+        })
+      );
       return;
     }
 
     const envelope = parseEnvelopeText(text);
     if (!envelope) {
-      this.sendError(connection, undefined, "protocol.invalid_json", "Message must be valid JSON.");
+      this.sendError(
+        connection,
+        undefined,
+        new SocketError({
+          statusCode: 400,
+          nameCode: "PROTOCOL_INVALID_JSON",
+          message: "Message must be valid JSON.",
+          functionName: "handleIncoming",
+          retryable: false
+        })
+      );
       return;
     }
 
@@ -419,7 +440,18 @@ export class ServerRuntime {
     const payload = asRecord(envelope.payload);
     const auth = this.authenticator.authenticate({ token: asOptionalString(payload.authToken) });
     if (!auth.accepted || !auth.userId) {
-      this.sendAuthRejected(connection, messageId, auth.reasonCode ?? "auth.rejected", auth.retryable ?? false, traceId);
+      this.sendAuthRejected(
+        connection,
+        messageId,
+        new SocketError({
+          statusCode: 401,
+          nameCode: "AUTH_REJECTED",
+          message: auth.reasonCode ?? "Authentication was rejected.",
+          functionName: "handleSessionInit",
+          retryable: auth.retryable ?? false
+        }),
+        traceId
+      );
       return;
     }
     const subscriptions = asStringArray(payload.subscriptions);
@@ -453,12 +485,33 @@ export class ServerRuntime {
     const payload = asRecord(envelope.payload);
     const auth = this.authenticator.authenticate({ token: asOptionalString(payload.authToken), sessionId: envelope.sessionId });
     if (!auth.accepted || !auth.userId) {
-      this.sendAuthRejected(connection, messageId, auth.reasonCode ?? "auth.rejected", auth.retryable ?? false, traceId);
+      this.sendAuthRejected(
+        connection,
+        messageId,
+        new SocketError({
+          statusCode: 401,
+          nameCode: "AUTH_REJECTED",
+          message: auth.reasonCode ?? "Authentication was rejected.",
+          functionName: "handleSessionResume",
+          retryable: auth.retryable ?? false
+        }),
+        traceId
+      );
       return;
     }
     const sessionId = envelope.sessionId ?? asOptionalString(payload.sessionId);
     if (!sessionId) {
-      this.sendError(connection, messageId, "session.missing_id", "session.resume requires a sessionId.");
+      this.sendError(
+        connection,
+        messageId,
+        new SocketError({
+          statusCode: 400,
+          nameCode: "SESSION_MISSING_ID",
+          message: "session.resume requires a sessionId.",
+          functionName: "handleSessionResume",
+          retryable: false
+        })
+      );
       return;
     }
     const session = await this.sessionStore.restore(
@@ -535,7 +588,17 @@ export class ServerRuntime {
     const payload = asRecord(envelope.payload);
     const channel = asOptionalString(payload.channel) ?? envelope.channel;
     if (!channel) {
-      this.sendError(connection, messageId, "channel.required", "subscribe requires a channel.");
+      this.sendError(
+        connection,
+        messageId,
+        new SocketError({
+          statusCode: 400,
+          nameCode: "CHANNEL_REQUIRED",
+          message: "subscribe requires a channel.",
+          functionName: "handleSubscribe",
+          retryable: false
+        })
+      );
       return;
     }
     await this.sessionStore.addSubscription(session.sessionId, channel);
@@ -564,7 +627,17 @@ export class ServerRuntime {
     const payload = asRecord(envelope.payload);
     const channel = asOptionalString(payload.channel) ?? envelope.channel;
     if (!channel) {
-      this.sendError(connection, messageId, "channel.required", "unsubscribe requires a channel.");
+      this.sendError(
+        connection,
+        messageId,
+        new SocketError({
+          statusCode: 400,
+          nameCode: "CHANNEL_REQUIRED",
+          message: "unsubscribe requires a channel.",
+          functionName: "handleUnsubscribe",
+          retryable: false
+        })
+      );
       return;
     }
     await this.sessionStore.removeSubscription(session.sessionId, channel);
@@ -593,7 +666,17 @@ export class ServerRuntime {
     const payload = asRecord(envelope.payload);
     const channel = envelope.channel ?? asOptionalString(payload.channel);
     if (!channel) {
-      this.sendError(connection, messageId, "channel.required", "publish requires a channel.");
+      this.sendError(
+        connection,
+        messageId,
+        new SocketError({
+          statusCode: 400,
+          nameCode: "CHANNEL_REQUIRED",
+          message: "publish requires a channel.",
+          functionName: "handlePublish",
+          retryable: false
+        })
+      );
       return;
     }
     let delivered = 0;
@@ -712,7 +795,17 @@ export class ServerRuntime {
     const totalSize = asNumber(payload.totalSize);
     const data = asOptionalString(payload.data);
     if (!transferId || chunkIndex === undefined || totalChunks === undefined || totalSize === undefined || data === undefined) {
-      this.sendError(connection, messageId, "chunk.invalid_payload", "chunk.send payload is incomplete.");
+      this.sendError(
+        connection,
+        messageId,
+        new SocketError({
+          statusCode: 422,
+          nameCode: "CHUNK_INVALID_PAYLOAD",
+          message: "chunk.send payload is incomplete.",
+          functionName: "handleChunk",
+          retryable: false
+        })
+      );
       return;
     }
     const result = this.transferStore.acceptChunk(session.sessionId, envelope.type, {
@@ -783,12 +876,32 @@ export class ServerRuntime {
 
   private async requireSession(connection: RuntimeConnection, messageId: string): Promise<SessionState | undefined> {
     if (!connection.sessionId) {
-      this.sendError(connection, messageId, "session.required", "Initialize or resume a session first.");
+      this.sendError(
+        connection,
+        messageId,
+        new SocketError({
+          statusCode: 401,
+          nameCode: "SESSION_REQUIRED",
+          message: "Initialize or resume a session first.",
+          functionName: "requireSession",
+          retryable: true
+        })
+      );
       return undefined;
     }
     const session = await this.sessionStore.touch(connection.sessionId);
     if (!session) {
-      this.sendError(connection, messageId, "session.expired", "Session is missing or expired.");
+      this.sendError(
+        connection,
+        messageId,
+        new SocketError({
+          statusCode: 410,
+          nameCode: "SESSION_EXPIRED",
+          message: "Session is missing or expired.",
+          functionName: "requireSession",
+          retryable: true
+        })
+      );
       return undefined;
     }
     return session;
@@ -818,7 +931,16 @@ export class ServerRuntime {
       chunkPayloadBytes: this.config.chunkPayloadBytes
     });
     if (!packetized) {
-      const fallback = createErrorEnvelope(envelope.requestId, "packet.unsplittable", `Outgoing packet exceeds max ${this.config.maxPacketBytes} bytes and could not be chunked automatically.`);
+      const fallback = createErrorEnvelope(
+        envelope.requestId,
+        new SocketError({
+          statusCode: 413,
+          nameCode: "PACKET_UNSPLITTABLE",
+          message: `Outgoing packet exceeds max ${this.config.maxPacketBytes} bytes and could not be chunked automatically.`,
+          functionName: "send",
+          retryable: false
+        })
+      );
       connection.socket.send(JSON.stringify(fallback));
       return;
     }
@@ -841,15 +963,14 @@ export class ServerRuntime {
     }
   }
 
-  private sendError(connection: RuntimeConnection, requestId: string | undefined, code: string, message: string): void {
-    this.send(connection, createErrorEnvelope(requestId, code, message));
+  private sendError(connection: RuntimeConnection, requestId: string | undefined, error: SocketError): void {
+    this.send(connection, createErrorEnvelope(requestId, error));
   }
 
   private sendAuthRejected(
     connection: RuntimeConnection,
     requestId: string | undefined,
-    code: string,
-    retryable: boolean,
+    error: SocketError,
     traceId: string
   ): void {
     this.send(connection, {
@@ -857,19 +978,19 @@ export class ServerRuntime {
       requestId,
       messageId: `auth-${randomUUID()}`,
       timestamp: Date.now(),
-      payload: { code, retryable }
+      payload: error.toPayload()
     }, traceId);
-    connection.socket.close(4002, code);
+    connection.socket.close(4002, error.nameCode);
   }
 }
 
-function createErrorEnvelope(requestId: string | undefined, code: string, message: string): Envelope {
+function createErrorEnvelope(requestId: string | undefined, error: SocketError): Envelope {
   return {
     type: "error",
     requestId,
     messageId: `err-${randomUUID()}`,
     timestamp: Date.now(),
-    payload: { code, message, retryable: code !== "protocol.invalid_json" }
+    payload: error.toPayload()
   };
 }
 

@@ -26,6 +26,7 @@
 - `4KB` 기본 패킷 제한과 자동 chunk 분할 처리
 - 구조화 로그 기반 mock/real 비교 틀
 - `StorageSupportable` 기반 NoSQL 스타일 저장소 추상화
+- 표준 `SocketError` 기반 에러 포맷과 래핑
 - 시나리오 카탈로그와 자동 spec
 
 아직 포함되지 않은 것:
@@ -88,6 +89,8 @@
   `getProfile` / `setProfile` 비즈니스 API 레이어
 - [src/core/storage.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.ts)
   `Model`, `StorageSupportable`, 메모리형 NoSQL 저장소 구현
+- [src/core/errors.ts](/Users/dujung/Documents/ServerlessSocket/src/core/errors.ts)
+  표준 에러 메시지 포맷과 `SocketError` 래퍼
 - [src/mock-server.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.ts)
   WebSocket 기반 mock 서버 엔트리포인트
 
@@ -159,6 +162,8 @@ npm run spec
 - 클라이언트 비즈니스/세션 레이어 검증: [src/client/profile-client.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/profile-client.spec.ts)
 - conformance 검증: [src/conformance.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/conformance.spec.ts)
 - 저장소 계약 검증: [src/core/storage.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.spec.ts)
+- 에러 포맷/래퍼 검증: [src/core/errors.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/errors.spec.ts)
+- 클라이언트 에러 해석 검증: [src/client/error-handling.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/error-handling.spec.ts)
 
 ## conformance 방향
 

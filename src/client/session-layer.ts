@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import WebSocket from "ws";
 
+import { SocketError } from "../core/errors.js";
 import type { Envelope } from "../core/types.js";
 import { rawToText } from "../core/packet.js";
 import type { HookEvent, SessionLayerOptions, SessionReferenceStore, SessionSnapshot, WebSocketLike } from "./types.js";
@@ -92,7 +93,15 @@ export class SessionClientLayer {
               };
           socket.send(JSON.stringify(envelope));
         } catch (error) {
-          reject(error instanceof Error ? error : new Error(String(error)));
+          reject(
+            SocketError.wrap(error, {
+              statusCode: 400,
+              nameCode: "HANDSHAKE_PREPARE_FAILED",
+              message: "Failed to prepare session handshake.",
+              functionName: "connect",
+              retryable: false
+            })
+          );
         }
       };
 
@@ -106,7 +115,15 @@ export class SessionClientLayer {
           connected: false
         };
         if (this.pendingHandshake) {
-          this.pendingHandshake.reject(new Error("Connection closed before session handshake completed."));
+          this.pendingHandshake.reject(
+            new SocketError({
+              statusCode: 409,
+              nameCode: "CONNECTION_CLOSED",
+              message: "Connection closed before session handshake completed.",
+              functionName: "connect",
+              retryable: this.reconnectEnabled
+            })
+          );
           this.pendingHandshake = undefined;
         }
         this.connectPromise = undefined;
@@ -116,7 +133,15 @@ export class SessionClientLayer {
       };
 
       socket.onerror = (event) => {
-        reject(event instanceof Error ? event : new Error("WebSocket error"));
+        reject(
+          SocketError.wrap(event, {
+            statusCode: 400,
+            nameCode: "WEBSOCKET_ERROR",
+            message: "WebSocket error occurred.",
+            functionName: "connect",
+            retryable: this.reconnectEnabled
+          })
+        );
       };
     });
 
@@ -134,14 +159,28 @@ export class SessionClientLayer {
       ...this.snapshot,
       connected: false
     };
-    this.rejectPendingRequests(new Error("Client disconnected."));
+    this.rejectPendingRequests(
+      new SocketError({
+        statusCode: 409,
+        nameCode: "CLIENT_DISCONNECTED",
+        message: "Client disconnected.",
+        functionName: "disconnect",
+        retryable: false
+      })
+    );
   }
 
   async invoke<TResponse>(action: string, payload: Record<string, unknown>): Promise<TResponse> {
     await this.connect();
     const socket = this.socket;
     if (!socket) {
-      throw new Error("Socket is not connected.");
+      throw new SocketError({
+        statusCode: 409,
+        nameCode: "SOCKET_NOT_CONNECTED",
+        message: "Socket is not connected.",
+        functionName: "invoke",
+        retryable: this.reconnectEnabled
+      });
     }
 
     const requestId = randomUUID();
@@ -161,7 +200,15 @@ export class SessionClientLayer {
     return new Promise<TResponse>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(requestId);
-        reject(new Error(`Request timed out: ${action}`));
+        reject(
+          new SocketError({
+            statusCode: 408,
+            nameCode: "REQUEST_TIMEOUT",
+            message: `Request timed out: ${action}`,
+            functionName: "invoke",
+            retryable: true
+          })
+        );
       }, this.requestTimeoutMs);
 
       this.pendingRequests.set(requestId, {
@@ -225,13 +272,24 @@ export class SessionClientLayer {
       return;
     }
 
+    if (envelope.type === "error" && envelope.requestId) {
+      const pending = this.pendingRequests.get(envelope.requestId);
+      if (pending) {
+        clearTimeout(pending.timeout);
+        this.pendingRequests.delete(envelope.requestId);
+        pending.reject(SocketError.fromPayload(envelope.payload, "handleMessage"));
+      }
+      return;
+    }
+
     if (envelope.type === "auth.rejected") {
       await this.sessionStore.clearSessionId();
+      const error = SocketError.fromPayload(envelope.payload, "handleMessage");
       if (this.pendingHandshake) {
-        this.pendingHandshake.reject(new Error(String(envelope.payload.code ?? "auth.rejected")));
+        this.pendingHandshake.reject(error);
         this.pendingHandshake = undefined;
       }
-      this.rejectPendingRequests(new Error(String(envelope.payload.code ?? "auth.rejected")));
+      this.rejectPendingRequests(error);
       return;
     }
 

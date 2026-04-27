@@ -572,14 +572,70 @@ export interface ServerlessSocketClient {
 - `SerializationError`
 - `ProtocolViolationError`
 
-에러 객체는 가능하면 다음 정보를 포함한다.
+### 14.1 표준 에러 메시지 포맷
+
+모든 표준 에러 메시지는 아래 형식을 따라야 한다.
+
+```txt
+4XX SOME_CODE - message @func()
+```
+
+예시:
+
+```txt
+413 PACKET_TOO_LARGE - Packet size 8192 bytes exceeds max 4096 bytes. @handleIncoming()
+401 AUTH_REJECTED - auth.invalid_token @handleSessionInit()
+410 SESSION_EXPIRED - Session is missing or expired. @requireSession()
+```
+
+규칙:
+
+- 앞의 3자리 숫자는 HTTP 호환성을 고려한 상태 코드를 사용한다.
+- 두 번째 토큰은 문서화 가능한 고정 이름 코드다.
+- 세 번째 구간은 사람이 읽을 수 있는 설명이다.
+- 마지막의 `@func()`는 에러가 표준화된 발생 지점을 나타낸다.
+
+### 14.2 SocketError 래퍼
+
+클라이언트와 서버는 공통 `SocketError` 래퍼를 사용해야 한다.
+
+목적:
+
+- 내부 에러를 표준 형식으로 감싼다.
+- wire payload와 runtime error를 같은 모델로 다룬다.
+- 재시도 가능 여부와 후속 조치를 일관되게 표현한다.
+
+권장 필드:
 
 - `code`
+- `name`
 - `message`
 - `retryable`
 - `sessionId`
 - `messageId`
 - `cause`
+
+### 14.3 에러 이후 요구되는 동작
+
+에러는 발생 후 클라이언트가 무엇을 해야 하는지도 함께 정의해야 한다.
+
+예시 정책:
+
+- `401 AUTH_REJECTED`
+  클라이언트는 자동 재시도하지 말고 토큰 갱신 또는 재로그인을 요구해야 한다.
+- `410 SESSION_EXPIRED`
+  클라이언트는 기존 세션을 폐기하고 새 세션 생성 또는 fail-fast 정책을 따라야 한다.
+- `413 PACKET_TOO_LARGE`
+  클라이언트는 payload를 줄이거나 chunk 전송 경로를 사용해야 한다.
+- `408 REQUEST_TIMEOUT`
+  클라이언트는 retry policy에 따라 재시도 가능하다.
+- `400 PROTOCOL_INVALID_JSON`
+  클라이언트는 잘못된 요청 생성 버그로 간주하고 fail-fast 하는 것이 맞다.
+
+문서화 요구사항:
+
+- 각 에러는 숫자 코드, 이름 코드, 의미, retryable 여부, 후속 조치를 함께 문서화해야 한다.
+- close code와 error code의 관계가 있으면 명시해야 한다.
 
 ## 15. 보안 고려사항
 
