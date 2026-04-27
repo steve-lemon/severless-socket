@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { nowMs } from "../core/time.js";
 import { ProfileServiceClient } from "./profile-client.js";
 import { SessionClientLayer } from "./session-layer.js";
-import type { SessionMetric, SessionMonitorEvent, WebSocketLike } from "./types.js";
+import type { ClientDiagnosticLog, SessionMetric, SessionMonitorEvent, WebSocketLike } from "./types.js";
 
 class FakeWebSocket implements WebSocketLike {
   readyState = 0;
@@ -448,20 +449,116 @@ test("session layer emits duplicate monitoring metrics when ignoring duplicate m
   await layer.disconnect();
 });
 
+test("session layer emits diagnostic logs when detailed logging is enabled", async () => {
+  const socket = new FakeWebSocket();
+  const logs: ClientDiagnosticLog[] = [];
+  const layer = new SessionClientLayer({
+    url: "ws://fake",
+    authToken: "token",
+    reconnect: false,
+    detailedLogging: true,
+    logger: (entry) => logs.push(entry),
+    webSocketFactory: () => socket
+  });
+
+  const connectPromise = layer.connect();
+  socket.open();
+  socket.message({
+    type: "server.ready",
+    messageId: "ready-1",
+    payload: { connectionId: "conn-1", serverTime: 1000 }
+  });
+  socket.message({
+    type: "session.created",
+    sessionId: "sess-1",
+    messageId: "sess-created-1",
+    payload: { sessionId: "sess-1", resumed: false, expiresInMs: 1_000, serverTime: 1001 }
+  });
+  await connectPromise;
+
+  const requestPromise = layer.invoke("profile.get", { id: "profile-1" });
+  await waitUntil(() => socket.sent.some((entry) => JSON.parse(entry).type === "request"));
+  const requestEnvelope = JSON.parse(socket.sent.find((entry) => JSON.parse(entry).type === "request") ?? "{}");
+  socket.message({
+    type: "response",
+    sessionId: "sess-1",
+    requestId: requestEnvelope.requestId,
+    messageId: "response-1",
+    payload: {
+      serverTime: 1002,
+      data: { id: "profile-1", type: "profile", displayName: "alice", updatedAt: 1002 }
+    }
+  });
+  await requestPromise;
+
+  assert.ok(logs.some((entry) => entry.level === "info" && entry.event === "connect.started"));
+  assert.ok(logs.some((entry) => entry.level === "debug" && entry.event === "handshake.sent"));
+  assert.ok(logs.some((entry) => entry.level === "info" && entry.event === "request.started"));
+  assert.ok(logs.some((entry) => entry.level === "info" && entry.event === "request.succeeded"));
+
+  await layer.disconnect();
+});
+
+test("session layer suppresses debug diagnostic logs when detailed logging is disabled", async () => {
+  const socket = new FakeWebSocket();
+  const logs: ClientDiagnosticLog[] = [];
+  const layer = new SessionClientLayer({
+    url: "ws://fake",
+    authToken: "token",
+    reconnect: false,
+    detailedLogging: false,
+    logger: (entry) => logs.push(entry),
+    webSocketFactory: () => socket
+  });
+
+  const connectPromise = layer.connect();
+  socket.open();
+  socket.message({
+    type: "server.ready",
+    messageId: "ready-1",
+    payload: { connectionId: "conn-1", serverTime: 1000 }
+  });
+  socket.message({
+    type: "session.created",
+    sessionId: "sess-1",
+    messageId: "sess-created-1",
+    payload: { sessionId: "sess-1", resumed: false, expiresInMs: 1_000, serverTime: 1001 }
+  });
+  await connectPromise;
+
+  socket.message({
+    type: "business.hook",
+    sessionId: "sess-1",
+    messageId: "dup-1",
+    payload: { hook: "profile.updated", key: "profile-1", data: { id: "profile-1" } }
+  });
+  socket.message({
+    type: "business.hook",
+    sessionId: "sess-1",
+    messageId: "dup-1",
+    payload: { hook: "profile.updated", key: "profile-1", data: { id: "profile-1" } }
+  });
+
+  assert.ok(logs.some((entry) => entry.level === "warn" && entry.event === "message.duplicate_ignored"));
+  assert.equal(logs.some((entry) => entry.level === "debug"), false);
+
+  await layer.disconnect();
+});
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function waitUntil(predicate: () => boolean, timeoutMs = 200): Promise<void> {
   return new Promise((resolve, reject) => {
-    const startedAt = Date.now();
+    const startedAt = nowMs();
     const timer = setInterval(() => {
       if (predicate()) {
         clearInterval(timer);
         resolve();
         return;
       }
-      if (Date.now() - startedAt >= timeoutMs) {
+      if (nowMs() - startedAt >= timeoutMs) {
         clearInterval(timer);
         reject(new Error("Timed out waiting for condition."));
       }

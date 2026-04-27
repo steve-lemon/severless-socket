@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Profile } from "../domain/profile.js";
+import type { ChatRoom } from "../domain/chat.js";
 import { nowMs } from "./time.js";
 
 export interface Model {
@@ -106,6 +107,43 @@ export class ProfileStorageSupport extends InMemoryNoSqlStorage<ProfileRecord> {
       displayName,
       bio: body.bio ?? "",
       thumbnail: body.thumbnail,
+      updatedAt
+    };
+  }
+}
+
+export interface ChatRoomRecord extends ChatRoom {}
+
+export class ChatRoomStorageSupport extends InMemoryNoSqlStorage<ChatRoomRecord> {
+  bodyToModel(body: Partial<ChatRoomRecord>, throwable = true): ChatRoomRecord {
+    const id = body.id ?? randomUUID();
+    const latestSeq = body.latestSeq ?? 0;
+    const updatedAt = body.updatedAt ?? nowMs();
+    const items = Array.isArray(body.items)
+      ? body.items
+          .filter((value): value is ChatRoomRecord["items"][number] => Boolean(value) && typeof value === "object")
+          .map((item) => ({
+            id: typeof item.id === "string" ? item.id : randomUUID(),
+            type: "chat-message" as const,
+            roomId: typeof item.roomId === "string" ? item.roomId : id,
+            serverSeq: typeof item.serverSeq === "number" ? item.serverSeq : 0,
+            clientMessageId: typeof item.clientMessageId === "string" ? item.clientMessageId : randomUUID(),
+            authorId: typeof item.authorId === "string" ? item.authorId : "unknown-user",
+            text: typeof item.text === "string" ? item.text : "",
+            createdAt: typeof item.createdAt === "number" ? item.createdAt : updatedAt,
+            state: item.state
+          }))
+      : [];
+
+    if (throwable && !id) {
+      throw new Error("ChatRoomRecord.id is required.");
+    }
+
+    return {
+      id,
+      type: "chat-room",
+      latestSeq,
+      items,
       updatedAt
     };
   }

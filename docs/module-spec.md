@@ -312,8 +312,12 @@
 ### 7.4 관찰 가능성
 
 - debug/info/warn/error 수준 로깅 훅 제공
+- 상세 진단 로그는 설정으로 on/off 가능해야 하며, 최소 `debug` 억제를 지원해야 한다.
+- `info/warn/error` 수준 로그는 상세 로그 비활성화 상태에서도 문제 원인 추적에 필요한 범위로 유지하는 것을 권장한다.
 - 연결 상태 변경 이벤트 제공
-- 메시지 송수신 메트릭 훅 제공 검토
+- 메시지 송수신 메트릭 훅 제공
+- 로그 항목은 최소 `source`, `level`, `event`, `at`, `connectionId`, `sessionId`, `requestId` 또는 `roomId`, `details`를 담을 수 있어야 한다.
+- 중요 로그 포인트는 최소 연결 시작/성공/실패, handshake 송신/완료/실패, request 시작/성공/실패/재시도, heartbeat timeout, duplicate 무시, chunk upload 진행/완료/실패, sync enqueue/start/complete/fail/backoff/scheduler 선택을 포함하는 것을 권장한다.
 
 ### 7.5 시간 동기화
 
@@ -348,7 +352,7 @@
 이 모듈은 최소한 아래 두 레이어를 분리하는 것을 핵심 구조로 본다.
 
 - `Connection / Session Layer`
-  웹소켓 연결, 인증, 세션 생성/복구, heartbeat, timeout, retry, chunk 전송, dedupe, monitoring 담당
+  웹소켓 연결, 인증, 세션 생성/복구, heartbeat, timeout, retry, chunk 전송, dedupe, monitoring, diagnostic logging 담당
 - `Business API Layer`
   도메인별 함수형 API와 hook listener 제공 담당
 

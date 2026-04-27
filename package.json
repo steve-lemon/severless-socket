@@ -10,7 +10,7 @@
     "dev": "tsx watch src/mock-server.ts",
     "start:mock": "tsx src/mock-server.ts",
     "check": "tsc --noEmit -p tsconfig.json",
-    "spec": "node --test dist/*.spec.js dist/core/*.spec.js dist/client/*.spec.js",
+    "spec": "node --test dist/*.spec.js dist/core/*.spec.js dist/client/*.spec.js dist/client-v2/*.spec.js",
     "verify:mock": "node --test dist/mock-server.spec.js"
   },
   "engines": {

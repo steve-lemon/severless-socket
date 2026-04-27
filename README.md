@@ -33,6 +33,7 @@
 - 기존 세션/비즈니스 클라이언트 구현을 `client-v1`로 고정하고 `src/client`에서는 호환 facade 유지
 - `Profile.thumbnail` 대용량 인라인 데이터의 chunk upload + finalize 처리
 - 연결 상태와 지표를 외부에서 수집할 수 있는 monitoring callback
+- 상세 on/off가 가능한 진단 로깅과 sync scheduler 관찰 포인트
 - 시나리오 카탈로그와 자동 spec
 
 아직 포함되지 않은 것:
@@ -163,10 +164,14 @@ export interface StorageSupportable<T extends Model> {
 ## 모니터링
 
 - `SessionLayerOptions`는 `onEvent(event)`와 `onMetric(metric)` callback을 지원합니다.
+- `SessionLayerOptions.logger(entry)`와 `ChatSyncClientOptions.logger(entry)`로 진단 로그를 받을 수 있습니다.
+- `detailedLogging=false`이면 `debug` 로그는 억제되고, `info/warn/error`는 계속 남길 수 있습니다.
 - 주요 이벤트 예시:
   `connect.started`, `connect.succeeded`, `handshake.started`, `request.retrying`, `heartbeat.timeout`, `chunk.upload.completed`
 - 주요 지표 예시:
   `connect.latency_ms`, `handshake.latency_ms`, `request.duration_ms`, `request.retry_count`, `duplicate_message_count`, `chunk.upload.duration_ms`
+- 주요 진단 로그 예시:
+  `handshake.sent`, `request.failed`, `message.duplicate_ignored`, `sync.deferred_by_freshness_budget`, `sync.backoff_scheduled`, `scheduler.selected_room`
 
 ## 실행
 

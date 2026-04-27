@@ -12,6 +12,28 @@ export interface HookEvent<TData = unknown> {
   data: TData;
 }
 
+export interface ControlMessage {
+  type: string;
+  sessionId?: string;
+  requestId?: string;
+  messageId?: string;
+  payload: Record<string, unknown>;
+}
+
+export type ClientLogLevel = "debug" | "info" | "warn" | "error";
+
+export interface ClientDiagnosticLog {
+  source: "client-v1-session-layer" | "client-v2-sync-engine";
+  level: ClientLogLevel;
+  event: string;
+  at: number;
+  connectionId?: string;
+  sessionId?: string;
+  requestId?: string;
+  roomId?: string;
+  details?: Record<string, unknown>;
+}
+
 export interface InvokeOptions {
   retryable?: boolean;
   recoveryTimeoutMs?: number;
@@ -88,6 +110,8 @@ export interface SessionLayerOptions {
   reconnect?: boolean;
   sessionStore?: SessionReferenceStore;
   webSocketFactory?: (url: string) => WebSocketLike;
+  detailedLogging?: boolean;
+  logger?: (entry: ClientDiagnosticLog) => void;
   onEvent?: (event: SessionMonitorEvent) => void;
   onMetric?: (metric: SessionMetric) => void;
 }

@@ -1,5 +1,8 @@
 export type {
+  ClientDiagnosticLog,
+  ClientLogLevel,
   ChunkUploadOptions,
+  ControlMessage,
   HookEvent,
   InvokeOptions,
   ProfileService,

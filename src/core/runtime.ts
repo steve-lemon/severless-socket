@@ -4,9 +4,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { StaticTokenAuthenticator } from "./auth.js";
-import { ProfileBusinessHandler, type BusinessHandler, type BusinessHook } from "./business.js";
+import {
+  ChatBusinessHandler,
+  ProfileBusinessHandler,
+  type BusinessHandler,
+  type BusinessHook,
+  type HeartbeatHintProvider
+} from "./business.js";
 import { SocketError } from "./errors.js";
-import { SessionStorageSupport, StorageNotFoundError, type SessionRecord, type StorageSupportable } from "./storage.js";
+import {
+  ChatRoomStorageSupport,
+  ProfileStorageSupport,
+  SessionStorageSupport,
+  StorageNotFoundError,
+  type ChatRoomRecord,
+  type SessionRecord,
+  type StorageSupportable
+} from "./storage.js";
 import { nowMs } from "./time.js";
 import type {
   Authenticator,
@@ -20,8 +34,8 @@ import type {
   TransferState
 } from "./types.js";
 import { ConsoleStructuredLogger, createLogEvent, type StructuredLogger } from "./logger.js";
-import { ProfileStorageSupport } from "./storage.js";
 import type { Profile } from "../domain/profile.js";
+import type { ChatRoom } from "../domain/chat.js";
 import {
   asNumber,
   asOptionalString,
@@ -318,6 +332,7 @@ export class ServerRuntime {
   private readonly authenticator: Authenticator;
   private readonly logger: StructuredLogger;
   private readonly businessHandlers: BusinessHandler[];
+  private readonly heartbeatHintProviders: HeartbeatHintProvider[];
 
   constructor(
     private readonly config: ServerConfig,
@@ -326,6 +341,7 @@ export class ServerRuntime {
       logger?: StructuredLogger;
       sessionStorage?: StorageSupportable<SessionRecord>;
       profileStorage?: StorageSupportable<Profile>;
+      chatRoomStorage?: StorageSupportable<ChatRoomRecord>;
       businessHandlers?: BusinessHandler[];
     } = {}
   ) {
@@ -335,7 +351,13 @@ export class ServerRuntime {
     const defaultProfileHandler = new ProfileBusinessHandler(
       options.profileStorage ?? (new ProfileStorageSupport() as unknown as StorageSupportable<Profile>)
     );
-    this.businessHandlers = options.businessHandlers ?? [defaultProfileHandler];
+    const defaultChatHandler = new ChatBusinessHandler(
+      options.chatRoomStorage ?? (new ChatRoomStorageSupport() as unknown as StorageSupportable<ChatRoom>)
+    );
+    this.businessHandlers = options.businessHandlers ?? [defaultProfileHandler, defaultChatHandler];
+    this.heartbeatHintProviders = this.businessHandlers.filter(
+      (handler): handler is BusinessHandler & HeartbeatHintProvider => "getHeartbeatHints" in handler
+    );
   }
 
   openConnection(socket: SocketAdapter): RuntimeConnection {
@@ -626,15 +648,32 @@ export class ServerRuntime {
         return;
       }
       void this.sessionStore.touch(session.sessionId);
-      this.send(connection, {
-        type: "pong",
-        sessionId: session.sessionId,
-        requestId: messageId,
-        messageId: `srv-${randomUUID()}`,
-        timestamp: nowMs(),
-        payload: { serverTime: nowMs(), echo: envelope.payload ?? {} }
-      }, traceId);
+      void this.sendPong(connection, session, messageId, envelope, traceId);
     }, this.config.heartbeatAckDelayMs);
+  }
+
+  private async sendPong(
+    connection: RuntimeConnection,
+    session: SessionState,
+    messageId: string,
+    envelope: Envelope,
+    traceId: string
+  ): Promise<void> {
+    const hintPayloads = await Promise.all(
+      this.heartbeatHintProviders.map((provider) => provider.getHeartbeatHints(session))
+    );
+    this.send(connection, {
+      type: "pong",
+      sessionId: session.sessionId,
+      requestId: messageId,
+      messageId: `srv-${randomUUID()}`,
+      timestamp: nowMs(),
+      payload: {
+        serverTime: nowMs(),
+        echo: envelope.payload ?? {},
+        ...Object.assign({}, ...hintPayloads)
+      }
+    }, traceId);
   }
 
   private async handleSubscribe(
@@ -813,6 +852,14 @@ export class ServerRuntime {
               fieldPath: completed.state.fieldPath,
               contentType: completed.state.contentType
             };
+          },
+          subscribeChannel: async (channel) => {
+            await this.sessionStore.addSubscription(session.sessionId, channel);
+            this.channelHub.subscribe(channel, connection.socket.id);
+          },
+          unsubscribeChannel: async (channel) => {
+            await this.sessionStore.removeSubscription(session.sessionId, channel);
+            this.channelHub.unsubscribe(channel, connection.socket.id);
           }
         });
         this.send(connection, {
@@ -831,7 +878,7 @@ export class ServerRuntime {
         }, traceId);
 
         for (const hook of result.hooks ?? []) {
-          this.broadcastHookToSession(session.sessionId, hook, traceId);
+          this.broadcastHook(connection, session.sessionId, hook, traceId);
         }
         return;
       } catch (error) {
@@ -987,7 +1034,24 @@ export class ServerRuntime {
     return session;
   }
 
-  private broadcastHookToSession(sessionId: string, hook: BusinessHook, traceId: string): void {
+  private broadcastHook(origin: RuntimeConnection, sessionId: string, hook: BusinessHook, traceId: string): void {
+    if (hook.channel) {
+      for (const recipientId of this.channelHub.recipients(hook.channel)) {
+        const connection = this.connections.get(recipientId);
+        if (!connection) {
+          continue;
+        }
+        this.send(connection, {
+          type: "business.hook",
+          sessionId: connection.sessionId,
+          messageId: `hook-${randomUUID()}`,
+          timestamp: nowMs(),
+          payload: hook
+        }, traceId);
+      }
+      return;
+    }
+
     for (const connection of this.connections.values()) {
       if (connection.sessionId !== sessionId) {
         continue;

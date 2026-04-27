@@ -3,6 +3,7 @@ import { nowMs, syncServerTime } from "../core/time.js";
 import type { Envelope } from "../core/types.js";
 import { createDefaultWebSocketFactory, createRequestId, decodeSocketData } from "./runtime.js";
 import type {
+  ClientDiagnosticLog,
   ChunkUploadOptions,
   HookEvent,
   InvokeOptions,
@@ -68,6 +69,7 @@ const DEFAULT_HEARTBEAT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RECENT_MESSAGE_IDS = 1_000;
 const DEFAULT_EVENT_LISTENER = () => {};
 const DEFAULT_METRIC_LISTENER = () => {};
+const DEFAULT_LOGGER = () => {};
 
 export class SessionClientLayer {
   private readonly connectTimeoutMs: number;
@@ -81,7 +83,18 @@ export class SessionClientLayer {
   private readonly webSocketFactory: (url: string) => WebSocketLike;
   private readonly onEventCallback: (event: SessionMonitorEvent) => void;
   private readonly onMetricCallback: (metric: SessionMetric) => void;
+  private readonly detailedLogging: boolean;
+  private readonly logger: (entry: ClientDiagnosticLog) => void;
   private readonly hookListeners = new Set<(hook: HookEvent) => void>();
+  private readonly controlListeners = new Set<
+    (message: {
+      type: string;
+      sessionId?: string;
+      requestId?: string;
+      messageId?: string;
+      payload: Record<string, unknown>;
+    }) => void
+  >();
   private readonly pendingRequests = new Map<string, PendingRequest>();
   private readonly pendingAcks = new Map<string, PendingAck>();
   private readonly pendingChunkedResponses = new Map<string, PendingChunkedResponse>();
@@ -117,6 +130,8 @@ export class SessionClientLayer {
     this.webSocketFactory = options.webSocketFactory ?? createDefaultWebSocketFactory();
     this.onEventCallback = options.onEvent ?? DEFAULT_EVENT_LISTENER;
     this.onMetricCallback = options.onMetric ?? DEFAULT_METRIC_LISTENER;
+    this.detailedLogging = options.detailedLogging ?? false;
+    this.logger = options.logger ?? DEFAULT_LOGGER;
   }
 
   async connect(): Promise<void> {
@@ -131,6 +146,10 @@ export class SessionClientLayer {
       reconnecting: false
     };
     this.emitEvent("connect.started");
+    this.log("info", "connect.started", {
+      url: this.options.url,
+      reconnectEnabled: this.reconnectEnabled
+    });
 
     this.connectPromise = new Promise<void>((resolve, reject) => {
       const socket = this.webSocketFactory(this.options.url);
@@ -142,6 +161,9 @@ export class SessionClientLayer {
         this.clearConnectTimeout();
         this.handshakeStartedAt = nowMs();
         this.emitEvent("handshake.started");
+        this.log("info", "handshake.started", {
+          reusedSession: Boolean(await this.sessionStore.getSessionId())
+        });
         this.armHandshakeTimeout(socket, reject);
         try {
           const existingSessionId = await this.sessionStore.getSessionId();
@@ -165,11 +187,19 @@ export class SessionClientLayer {
                   authToken: this.options.authToken
                 }
               };
+          this.log("debug", "handshake.sent", {
+            messageType: envelope.type,
+            sessionId: existingSessionId
+          });
           socket.send(JSON.stringify(envelope));
         } catch (error) {
           this.clearHandshakeTimeout();
           this.emitEvent("connect.failed", {
             details: { phase: "prepare", error: toError(error).message }
+          });
+          this.log("error", "connect.failed", {
+            phase: "prepare",
+            error: toError(error).message
           });
           reject(
             SocketError.wrap(error, "HANDSHAKE_PREPARE_FAILED", {
@@ -192,6 +222,10 @@ export class SessionClientLayer {
         this.clearConnectTimeout();
         this.emitEvent("connect.failed", {
           details: { phase: "socket", error: toError(event).message }
+        });
+        this.log("error", "connect.failed", {
+          phase: "socket",
+          error: toError(event).message
         });
         reject(
           SocketError.wrap(event, "WEBSOCKET_ERROR", {
@@ -219,6 +253,7 @@ export class SessionClientLayer {
       connected: false,
       reconnecting: false
     };
+    this.log("info", "disconnect.completed");
     this.rejectPendingRequests(
       new SocketError("CLIENT_DISCONNECTED", {
         functionName: "disconnect"
@@ -261,6 +296,21 @@ export class SessionClientLayer {
     };
   }
 
+  onControlMessage(
+    listener: (message: {
+      type: string;
+      sessionId?: string;
+      requestId?: string;
+      messageId?: string;
+      payload: Record<string, unknown>;
+    }) => void
+  ): () => void {
+    this.controlListeners.add(listener);
+    return () => {
+      this.controlListeners.delete(listener);
+    };
+  }
+
   getSnapshot(): SessionSnapshot {
     return { ...this.snapshot };
   }
@@ -286,6 +336,13 @@ export class SessionClientLayer {
     let uploadedChunks = 0;
     this.emitEvent("chunk.upload.started", {
       details: { transferId, totalChunks: chunks.length, totalSize, parallel: options.parallel ?? true }
+    });
+    this.log("info", "chunk.upload.started", {
+      transferId,
+      fieldPath: options.fieldPath,
+      totalChunks: chunks.length,
+      totalSize,
+      parallel: options.parallel ?? true
     });
     this.emitMetric("chunk.upload.chunk_count", chunks.length, {
       tags: { fieldPath: options.fieldPath }
@@ -318,6 +375,12 @@ export class SessionClientLayer {
         requestId,
         details: { transferId, chunkIndex, uploadedChunks, totalChunks: chunks.length }
       });
+      this.log("debug", "chunk.upload.progress", {
+        transferId,
+        chunkIndex,
+        uploadedChunks,
+        totalChunks: chunks.length
+      }, requestId);
     };
 
     try {
@@ -332,11 +395,22 @@ export class SessionClientLayer {
       this.emitEvent("chunk.upload.failed", {
         details: { transferId, uploadedChunks, totalChunks: chunks.length, error: toError(error).message }
       });
+      this.log("error", "chunk.upload.failed", {
+        transferId,
+        uploadedChunks,
+        totalChunks: chunks.length,
+        error: toError(error).message
+      });
       throw error;
     }
 
     this.emitEvent("chunk.upload.completed", {
       details: { transferId, totalChunks: chunks.length, totalSize }
+    });
+    this.log("info", "chunk.upload.completed", {
+      transferId,
+      totalChunks: chunks.length,
+      totalSize
     });
     this.emitMetric("chunk.upload.duration_ms", nowMs() - uploadStartedAt, {
       tags: { fieldPath: options.fieldPath }
@@ -366,6 +440,7 @@ export class SessionClientLayer {
     }
 
     if (envelope.type === "server.ready") {
+      this.emitControlMessage(envelope);
       this.snapshot = {
         ...this.snapshot,
         connected: true,
@@ -377,10 +452,14 @@ export class SessionClientLayer {
         this.emitMetric("connect.latency_ms", nowMs() - this.connectStartedAt);
       }
       this.emitEvent("connect.succeeded");
+      this.log("info", "connect.succeeded", {
+        connectionId: this.snapshot.connectionId
+      });
       return;
     }
 
     if (envelope.type === "session.created" || envelope.type === "session.resumed") {
+      this.emitControlMessage(envelope);
       const sessionId = typeof envelope.sessionId === "string" ? envelope.sessionId : undefined;
       if (sessionId) {
         await this.sessionStore.setSessionId(sessionId);
@@ -398,6 +477,10 @@ export class SessionClientLayer {
         this.emitMetric("handshake.latency_ms", nowMs() - this.handshakeStartedAt);
       }
       this.emitEvent("handshake.succeeded");
+      this.log("info", "handshake.completed", {
+        sessionId,
+        resumed: envelope.type === "session.resumed"
+      });
       if (this.pendingHandshake) {
         this.pendingHandshake.resolve();
         this.pendingHandshake = undefined;
@@ -406,11 +489,15 @@ export class SessionClientLayer {
     }
 
     if (envelope.type === "session.resume_rejected") {
+      this.emitControlMessage(envelope);
       await this.sessionStore.clearSessionId();
       this.clearHandshakeTimeout();
       if (this.pendingHandshake) {
         this.emitEvent("handshake.failed", {
           details: { phase: "resume_rejected" }
+        });
+        this.log("warn", "handshake.resume_rejected", {
+          phase: "resume_rejected"
         });
         this.pendingHandshake.reject(
           new SocketError("SESSION_EXPIRED", {
@@ -425,6 +512,8 @@ export class SessionClientLayer {
     }
 
     if (envelope.type === "pong") {
+      this.emitControlMessage(envelope);
+      this.log("debug", "heartbeat.pong");
       return;
     }
 
@@ -441,6 +530,10 @@ export class SessionClientLayer {
           requestId: envelope.requestId,
           action: pending.action
         });
+        this.log("info", "request.succeeded", {
+          action: pending.action,
+          durationMs: nowMs() - pending.startedAt
+        }, envelope.requestId);
         pending.resolve(envelope.payload.data);
       }
       return;
@@ -461,6 +554,7 @@ export class SessionClientLayer {
       if (pendingAck) {
         clearTimeout(pendingAck.timeout);
         this.pendingAcks.delete(envelope.requestId);
+        this.log("debug", "chunk.upload.acknowledged", {}, envelope.requestId);
         pendingAck.resolve(envelope.payload);
       }
       return;
@@ -471,24 +565,38 @@ export class SessionClientLayer {
       if (pendingAck) {
         clearTimeout(pendingAck.timeout);
         this.pendingAcks.delete(envelope.requestId);
-        pendingAck.reject(SocketError.fromPayload(envelope.payload, "handleMessage"));
+        const error = SocketError.fromPayload(envelope.payload, "handleMessage");
+        this.log("error", "chunk.upload.failed", {
+          error: error.message
+        }, envelope.requestId);
+        pendingAck.reject(error);
         return;
       }
       const pending = this.pendingRequests.get(envelope.requestId);
       if (pending) {
         clearTimeout(pending.timeout);
         this.pendingRequests.delete(envelope.requestId);
-        pending.reject(SocketError.fromPayload(envelope.payload, "handleMessage"));
+        const error = SocketError.fromPayload(envelope.payload, "handleMessage");
+        this.log("error", "request.failed", {
+          action: pending.action,
+          error: error.message
+        }, envelope.requestId);
+        pending.reject(error);
       }
       return;
     }
 
     if (envelope.type === "auth.rejected") {
+      this.emitControlMessage(envelope);
       await this.sessionStore.clearSessionId();
       const error = SocketError.fromPayload(envelope.payload, "handleMessage");
       this.clearHandshakeTimeout();
       this.emitEvent("handshake.failed", {
         details: { phase: "auth", error: error.message }
+      });
+      this.log("error", "handshake.failed", {
+        phase: "auth",
+        error: error.message
       });
       if (this.pendingHandshake) {
         this.pendingHandshake.reject(error);
@@ -501,9 +609,25 @@ export class SessionClientLayer {
 
     if (envelope.type === "business.hook") {
       const hook = envelope.payload as unknown as HookEvent;
+      this.log("debug", "hook.received", {
+        hook: hook.hook,
+        key: hook.key
+      });
       for (const listener of this.hookListeners) {
         listener(hook);
       }
+    }
+  }
+
+  private emitControlMessage(envelope: Envelope<Record<string, unknown>>): void {
+    for (const listener of this.controlListeners) {
+      listener({
+        type: envelope.type,
+        sessionId: envelope.sessionId,
+        requestId: envelope.requestId,
+        messageId: envelope.messageId,
+        payload: envelope.payload
+      });
     }
   }
 
@@ -544,6 +668,9 @@ export class SessionClientLayer {
     this.emitEvent("connection.closed", {
       details: { reconnecting: shouldReconnect }
     });
+    this.log(shouldReconnect ? "warn" : "info", "connection.closed", {
+      reconnecting: shouldReconnect
+    });
     if (shouldReconnect) {
       void this.connect();
     }
@@ -560,6 +687,10 @@ export class SessionClientLayer {
       });
       this.emitEvent("connect.failed", {
         details: { phase: "timeout", error: error.message }
+      });
+      this.log("error", "connect.failed", {
+        phase: "timeout",
+        error: error.message
       });
       this.pendingHandshake = undefined;
       reject(error);
@@ -579,6 +710,10 @@ export class SessionClientLayer {
       });
       this.emitEvent("handshake.failed", {
         details: { phase: "timeout", error: error.message }
+      });
+      this.log("error", "handshake.failed", {
+        phase: "timeout",
+        error: error.message
       });
       this.pendingHandshake = undefined;
       reject(error);
@@ -603,6 +738,7 @@ export class SessionClientLayer {
       };
       socket.send(JSON.stringify(ping));
       this.emitEvent("heartbeat.sent");
+      this.log("debug", "heartbeat.sent");
       this.armPongTimeout(socket);
     }, this.heartbeatIntervalMs);
   }
@@ -629,6 +765,9 @@ export class SessionClientLayer {
       this.heartbeatTimeoutCount += 1;
       this.emitMetric("heartbeat.timeout_count", this.heartbeatTimeoutCount);
       this.emitEvent("heartbeat.timeout");
+      this.log("warn", "heartbeat.timeout", {
+        heartbeatTimeoutCount: this.heartbeatTimeoutCount
+      });
       socket.close(4010, "pong_timeout");
     }, this.heartbeatTimeoutMs);
   }
@@ -681,6 +820,10 @@ export class SessionClientLayer {
         requestId: envelope.requestId,
         details: { messageId: envelope.messageId, type: envelope.type }
       });
+      this.log("warn", "message.duplicate_ignored", {
+        messageId: envelope.messageId,
+        type: envelope.type
+      }, envelope.requestId);
       return true;
     }
     this.recentMessageIds.add(envelope.messageId);
@@ -736,11 +879,17 @@ export class SessionClientLayer {
     return new Promise<TResponse>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(requestId);
+        const error = new SocketError("REQUEST_TIMEOUT", {
+          functionName: "invokeOnce",
+          message: `Request timed out: ${action}`
+        });
+        this.log("warn", "request.failed", {
+          action,
+          error: error.message,
+          reason: "timeout"
+        }, requestId);
         reject(
-          new SocketError("REQUEST_TIMEOUT", {
-            functionName: "invokeOnce",
-            message: `Request timed out: ${action}`
-          })
+          error
         );
       }, this.requestTimeoutMs);
 
@@ -757,6 +906,9 @@ export class SessionClientLayer {
         requestId,
         action
       });
+      this.log("info", "request.started", {
+        action
+      }, requestId);
       socket.send(JSON.stringify(envelope));
     });
   }
@@ -766,6 +918,10 @@ export class SessionClientLayer {
     this.emitMetric("request.retry_count", this.requestRetryCount);
     this.emitEvent("request.retrying", {
       details: { error: error.message }
+    });
+    this.log("warn", "request.retrying", {
+      error: error.message,
+      retryCount: this.requestRetryCount
     });
     this.connectPromise = undefined;
     if (this.socket && this.socket.readyState === 1) {
@@ -857,6 +1013,11 @@ export class SessionClientLayer {
     if (pending) {
       clearTimeout(pending.timeout);
       this.pendingRequests.delete(pendingChunked.requestId);
+      this.log("debug", "response.reassembled", {
+        transferId,
+        totalChunks: pendingChunked.totalChunks,
+        fieldPath: pendingChunked.fieldPath
+      }, pendingChunked.requestId);
       pending.resolve(fullPayload.data);
     }
     this.pendingChunkedResponses.delete(transferId);
@@ -887,6 +1048,27 @@ export class SessionClientLayer {
       connectionId: this.snapshot.connectionId,
       sessionId: this.snapshot.sessionId,
       ...fields
+    });
+  }
+
+  private log(
+    level: ClientDiagnosticLog["level"],
+    event: string,
+    details?: Record<string, unknown>,
+    requestId?: string
+  ): void {
+    if (!this.detailedLogging && level === "debug") {
+      return;
+    }
+    this.logger({
+      source: "client-v1-session-layer",
+      level,
+      event,
+      at: nowMs(),
+      connectionId: this.snapshot.connectionId,
+      sessionId: this.snapshot.sessionId,
+      requestId,
+      details
     });
   }
 }
