@@ -21,6 +21,7 @@
 
 - `retryable request` 정책을 `getProfile()` 외 다른 read API에도 일반화
 - write 계열 요청의 idempotency key 정책 정의
+- mirror sync용 `clientMessageId(UUID)` 기반 idempotency / optimistic reconcile 규칙 구체화
 - recovery window 동안 재전송 횟수 제한 옵션 추가
 - request timeout과 recovery timeout의 telemetry 노출
 - retry 시 request trace correlation 규칙 문서화
@@ -31,6 +32,8 @@
 - chunk transfer timeout / garbage collection 정책 추가
 - out-of-order / duplicate chunk 재조립 spec를 실제 구현 spec로 확장
 - packet overhead 계산을 helper API로 외부 노출할지 검토
+- mirror sync용 range fetch / tail notify 프로토콜 초안 구체화
+- heartbeat에 sync hint를 싣는 규칙과 payload size budget 정의
 
 ## 세션 / 인증
 
@@ -69,6 +72,9 @@
 - `receivedFiles` 같은 부가 메타데이터가 커질 때 packet size budgeting 규칙 보강
 - transfer 임시 파일의 lifecycle 정리:
   finalize 성공, finalize 실패, timeout, 중단된 업로드 각각의 cleanup 정책 필요
+- mirror sync에서 room별 hole 수가 커질 때 sync task coalescing 정책 정의
+- active room / background room에 대한 freshness budget 정책 정의
+- mirror sync scheduler의 round-robin, aging, quota 규칙 구체화
 
 ## 검증 / 시나리오
 
@@ -80,4 +86,8 @@
 - 큰 응답 chunk 재조립의 memory pressure spec 또는 stress test 추가
 - `RELY-002` reconnect 중 pending queue 유지 spec 구현
 - `RELY-003` close code 기반 reconnect 분기 spec 구현
+- mirror sync의 gap fill / tail catch-up / duplicate notify 무시 시나리오 추가
+- throttle 상황에서 sync priority downgrade / adaptive backoff 시나리오 추가
+- heartbeat head hint 기반 resync 판단 시나리오 추가
+- optimistic message와 confirmed message의 `clientMessageId` reconcile 시나리오 추가
 - real server conformance suite를 CI opt-in 단계로 정리

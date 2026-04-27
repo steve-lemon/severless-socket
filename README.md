@@ -29,6 +29,8 @@
 - 표준 `SocketError` 기반 에러 포맷과 래핑
 - 공통 시간 소스 기반 서버 시간 보정 구조
 - 연결 타임아웃, handshake 타임아웃, heartbeat, 중복 messageId 제거를 포함한 신뢰성 연결 레이어
+- 연결/세션 유지 레이어와 도메인 비즈니스 API 레이어를 분리한 클라이언트 구조
+- 기존 세션/비즈니스 클라이언트 구현을 `client-v1`로 고정하고 `src/client`에서는 호환 facade 유지
 - `Profile.thumbnail` 대용량 인라인 데이터의 chunk upload + finalize 처리
 - 연결 상태와 지표를 외부에서 수집할 수 있는 monitoring callback
 - 시나리오 카탈로그와 자동 spec
@@ -51,8 +53,22 @@
 │   └── todo.md
 ├── src/
 │   ├── client/
-│   │   ├── profile-client.ts
+│   │   ├── browser-compat.spec.ts
+│   │   ├── browser-smoke.ts
+│   │   ├── client-v1-compat.spec.ts
+│   │   ├── error-handling.spec.ts
+│   │   ├── node-websocket.ts
 │   │   ├── profile-client.spec.ts
+│   │   ├── profile-client.ts
+│   │   ├── runtime.ts
+│   │   ├── session-layer.spec.ts
+│   │   ├── session-layer.ts
+│   │   └── types.ts
+│   ├── client-v1/
+│   │   ├── browser-smoke.ts
+│   │   ├── node-websocket.ts
+│   │   ├── profile-client.ts
+│   │   ├── runtime.ts
 │   │   ├── session-layer.ts
 │   │   └── types.ts
 │   ├── core/
@@ -85,6 +101,8 @@
   프로젝트의 상위 스펙, 용어, 프로토콜, 설계 원칙
 - [docs/high-level-requirements.md](/Users/dujung/Documents/ServerlessSocket/docs/high-level-requirements.md)
   구현 상세와 분리된 제품 수준 요구사항과 throttle 대응 재설계 방향
+- [docs/mirror-sync-design.md](/Users/dujung/Documents/ServerlessSocket/docs/mirror-sync-design.md)
+  채팅형 데이터에 대한 mirror state + sync engine 기반 동기화 설계안
 - [docs/mock-server.md](/Users/dujung/Documents/ServerlessSocket/docs/mock-server.md)
   mock 서버 동작, 실행법, 패킷 정책
 - [docs/conformance.md](/Users/dujung/Documents/ServerlessSocket/docs/conformance.md)
@@ -96,11 +114,15 @@
 - [src/core/runtime.ts](/Users/dujung/Documents/ServerlessSocket/src/core/runtime.ts)
   mock과 실제 구현이 공유할 수 있는 서버 런타임 코어
 - [src/client/session-layer.ts](/Users/dujung/Documents/ServerlessSocket/src/client/session-layer.ts)
-  웹소켓 연결, 세션 복구, request-response, hook 수신을 담당하는 클라이언트 핵심 레이어
+  현재 상위 API 호환을 유지하는 client facade
 - [src/client/profile-client.ts](/Users/dujung/Documents/ServerlessSocket/src/client/profile-client.ts)
-  `getProfile` / `setProfile` 비즈니스 API 레이어
+  현재 상위 API 호환을 유지하는 비즈니스 facade
+- [src/client-v1/session-layer.ts](/Users/dujung/Documents/ServerlessSocket/src/client-v1/session-layer.ts)
+  기존 세션/연결 유지 구현을 고정한 `client-v1` 기준 버전
+- [src/client-v1/profile-client.ts](/Users/dujung/Documents/ServerlessSocket/src/client-v1/profile-client.ts)
+  기존 `getProfile` / `setProfile` 비즈니스 구현의 `client-v1` 기준 버전
 - [src/client/browser-smoke.ts](/Users/dujung/Documents/ServerlessSocket/src/client/browser-smoke.ts)
-  표준 브라우저에서 native `WebSocket`으로 동작 여부를 확인하는 smoke 엔트리
+  현재 facade를 통과해 표준 브라우저 동작을 확인하는 smoke 엔트리
 - [src/core/storage.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.ts)
   `Model`, `StorageSupportable`, 메모리형 NoSQL 저장소 구현
 - [src/core/errors.ts](/Users/dujung/Documents/ServerlessSocket/src/core/errors.ts)
@@ -193,6 +215,7 @@ npm run spec
 - 시나리오 카탈로그 검증: [src/test-scenarios.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.spec.ts)
 - mock 서버 통합 검증: [src/mock-server.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.spec.ts)
 - 클라이언트 비즈니스/세션 레이어 검증: [src/client/profile-client.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/profile-client.spec.ts)
+- client facade와 `client-v1` export 정합성 검증: [src/client/client-v1-compat.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/client-v1-compat.spec.ts)
 - 브라우저 번들 호환성 검증: [src/client/browser-compat.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/browser-compat.spec.ts)
 - conformance 검증: [src/conformance.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/conformance.spec.ts)
 - 저장소 계약 검증: [src/core/storage.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.spec.ts)

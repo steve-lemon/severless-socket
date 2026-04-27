@@ -68,6 +68,7 @@
 5. 브라우저와 Node 환경에서 동일한 상위 API를 제공한다.
 6. 전송 프로토콜은 JSON 기본, 필요 시 바이너리 확장을 허용한다.
 7. 애플리케이션이 신뢰성 수준을 선택할 수 있게 한다.
+8. 연결 유지 책임과 비즈니스 호출 책임을 분리한다.
 
 ## 5. 용어 정리
 
@@ -226,6 +227,14 @@
 - 기본 최대 패킷 크기는 `4KB`로 두고, 환경 설정으로 조정 가능해야 한다.
 - 큰 텍스트 데이터는 클라이언트가 자동으로 chunk 단위로 분할 전송할 수 있어야 한다.
 
+### 6.4.2 비즈니스 API 레이어
+
+- 최종 사용자에게 노출되는 상위 API는 `getProfile()` / `setProfile()` 같은 비즈니스 함수 형태를 우선해야 한다.
+- 비즈니스 API 레이어는 연결 생성, 세션 복구, heartbeat, retry, chunk upload 같은 전송 상세를 직접 다루지 않아야 한다.
+- 연결 레이어는 비즈니스 호출이 자연스럽게 동작하도록 request-response, hook 수신, recovery를 내부에서 처리해야 한다.
+- 서버가 보내는 비즈니스 push 메시지는 비즈니스 API 레이어에서 `onHook()` 같은 listener 인터페이스로 소비할 수 있어야 한다.
+- 새로운 도메인 API를 추가할 때도 연결 레이어를 수정하지 않고 상위 비즈니스 레이어만 확장할 수 있는 구조를 권장한다.
+
 ### 6.4.1 패킷 크기 계산 규칙
 
 - 패킷 크기는 직렬화 이후 실제 전송되는 바이트 길이 기준으로 계산해야 한다.
@@ -331,6 +340,24 @@
    대용량 데이터 분할/재조립 담당
 7. `Storage Adapter Layer`
    NoSQL 기반 `StorageSupportable` 구현체를 통해 세션/메타데이터 저장 담당
+8. `Business API Layer`
+   `getProfile()` / `setProfile()` 같은 도메인별 비동기 API와 hook listener를 제공하고, 하위 연결 레이어를 조합해 사용
+
+### 8.0 레이어 분리 원칙
+
+이 모듈은 최소한 아래 두 레이어를 분리하는 것을 핵심 구조로 본다.
+
+- `Connection / Session Layer`
+  웹소켓 연결, 인증, 세션 생성/복구, heartbeat, timeout, retry, chunk 전송, dedupe, monitoring 담당
+- `Business API Layer`
+  도메인별 함수형 API와 hook listener 제공 담당
+
+분리 규칙:
+
+- 비즈니스 레이어는 가능한 한 단순한 비동기 함수 호출처럼 보여야 한다.
+- 연결 레이어는 네트워크 불안정성과 서버리스 제약을 흡수하는 공통 기반이어야 한다.
+- 도메인 확장은 우선 비즈니스 레이어에서 해결하고, 연결 레이어 변경은 공통 전송 요구가 생길 때만 수행한다.
+- 테스트도 연결 레이어 spec과 비즈니스 레이어 spec을 구분해 유지하는 것을 권장한다.
 
 ### 8.1 저장소 계약
 
@@ -388,6 +415,12 @@ export interface ServerlessSocketClient {
   on(event: ClientEvent, handler: EventHandler): Unsubscribe;
   getState(): ConnectionState;
   getSessionId(): string | undefined;
+}
+
+export interface ProfileServiceClient {
+  getProfile(id: string): Promise<Profile>;
+  setProfile(id: string, updates?: Partial<Profile>): Promise<Profile>;
+  onHook(handler: (hook: BusinessHook<Profile>) => void): Unsubscribe;
 }
 ```
 
