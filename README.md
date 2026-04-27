@@ -98,41 +98,45 @@
 
 ## 주요 파일
 
-- [docs/module-spec.md](/Users/dujung/Documents/ServerlessSocket/docs/module-spec.md)
+- [docs/module-spec.md](docs/module-spec.md)
   프로젝트의 상위 스펙, 용어, 프로토콜, 설계 원칙
-- [docs/high-level-requirements.md](/Users/dujung/Documents/ServerlessSocket/docs/high-level-requirements.md)
+- [docs/basic-requirements.md](docs/basic-requirements.md)
+  이번 작업들에서 반복적으로 고정된 기본 요구사항 모음
+- [docs/high-level-requirements.md](docs/high-level-requirements.md)
   구현 상세와 분리된 제품 수준 요구사항과 throttle 대응 재설계 방향
-- [docs/mirror-sync-design.md](/Users/dujung/Documents/ServerlessSocket/docs/mirror-sync-design.md)
+- [docs/mirror-sync-design.md](docs/mirror-sync-design.md)
   채팅형 데이터에 대한 mirror state + sync engine 기반 동기화 설계안
-- [docs/mock-server.md](/Users/dujung/Documents/ServerlessSocket/docs/mock-server.md)
+- [docs/react-chat-sync.md](docs/react-chat-sync.md)
+  `client-v2`를 React UI에 연결하는 방법, monitor snapshot 구독 패턴, 타입 설명
+- [docs/mock-server.md](docs/mock-server.md)
   mock 서버 동작, 실행법, 패킷 정책
-- [docs/conformance.md](/Users/dujung/Documents/ServerlessSocket/docs/conformance.md)
+- [docs/conformance.md](docs/conformance.md)
   mock 서버와 실제 서버를 어떻게 같은 기준으로 비교할지에 대한 문서
-- [docs/test-scenarios.md](/Users/dujung/Documents/ServerlessSocket/docs/test-scenarios.md)
+- [docs/test-scenarios.md](docs/test-scenarios.md)
   구현 기준이 되는 시나리오 기반 테스트 케이스 목록
-- [docs/todo.md](/Users/dujung/Documents/ServerlessSocket/docs/todo.md)
+- [docs/todo.md](docs/todo.md)
   현재 스펙을 유지하면서 이후 확장할 개선 backlog
-- [src/core/runtime.ts](/Users/dujung/Documents/ServerlessSocket/src/core/runtime.ts)
+- [src/core/runtime.ts](src/core/runtime.ts)
   mock과 실제 구현이 공유할 수 있는 서버 런타임 코어
-- [src/client/session-layer.ts](/Users/dujung/Documents/ServerlessSocket/src/client/session-layer.ts)
+- [src/client/session-layer.ts](src/client/session-layer.ts)
   현재 상위 API 호환을 유지하는 client facade
-- [src/client/profile-client.ts](/Users/dujung/Documents/ServerlessSocket/src/client/profile-client.ts)
+- [src/client/profile-client.ts](src/client/profile-client.ts)
   현재 상위 API 호환을 유지하는 비즈니스 facade
-- [src/client-v1/session-layer.ts](/Users/dujung/Documents/ServerlessSocket/src/client-v1/session-layer.ts)
+- [src/client-v1/session-layer.ts](src/client-v1/session-layer.ts)
   기존 세션/연결 유지 구현을 고정한 `client-v1` 기준 버전
-- [src/client-v1/profile-client.ts](/Users/dujung/Documents/ServerlessSocket/src/client-v1/profile-client.ts)
+- [src/client-v1/profile-client.ts](src/client-v1/profile-client.ts)
   기존 `getProfile` / `setProfile` 비즈니스 구현의 `client-v1` 기준 버전
-- [src/client/browser-smoke.ts](/Users/dujung/Documents/ServerlessSocket/src/client/browser-smoke.ts)
+- [src/client/browser-smoke.ts](src/client/browser-smoke.ts)
   현재 facade를 통과해 표준 브라우저 동작을 확인하는 smoke 엔트리
-- [src/core/storage.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.ts)
+- [src/core/storage.ts](src/core/storage.ts)
   `Model`, `StorageSupportable`, 메모리형 NoSQL 저장소 구현
-- [src/core/errors.ts](/Users/dujung/Documents/ServerlessSocket/src/core/errors.ts)
+- [src/core/errors.ts](src/core/errors.ts)
   표준 에러 메시지 포맷과 `SocketError` 래퍼
-- [src/core/error-codes.ts](/Users/dujung/Documents/ServerlessSocket/src/core/error-codes.ts)
+- [src/core/error-codes.ts](src/core/error-codes.ts)
   `statusCode`, `nameCode`, `retryable`, 후속 조치의 source of truth 역할을 하는 에러 코드 테이블
-- [src/core/time.ts](/Users/dujung/Documents/ServerlessSocket/src/core/time.ts)
+- [src/core/time.ts](src/core/time.ts)
   `nowMs()` 기반 공통 시간 소스와 서버 시간 오프셋 동기화 유틸
-- [src/mock-server.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.ts)
+- [src/mock-server.ts](src/mock-server.ts)
   WebSocket 기반 mock 서버 엔트리포인트
 
 ## 저장소 계약
@@ -156,9 +160,9 @@ export interface StorageSupportable<T extends Model> {
 
 ## 시간과 에러 규칙
 
-- 런타임 코드에서는 직접 `Date.now()`를 사용하지 않고 [src/core/time.ts](/Users/dujung/Documents/ServerlessSocket/src/core/time.ts)의 `nowMs()`를 사용합니다.
+- 런타임 코드에서는 직접 `Date.now()`를 사용하지 않고 [src/core/time.ts](src/core/time.ts)의 `nowMs()`를 사용합니다.
 - 브라우저 클라이언트는 서버 메시지의 `serverTime`을 받으면 로컬 오프셋을 보정할 수 있습니다.
-- `SocketError`는 [src/core/error-codes.ts](/Users/dujung/Documents/ServerlessSocket/src/core/error-codes.ts)의 코드 테이블을 기준으로 생성됩니다.
+- `SocketError`는 [src/core/error-codes.ts](src/core/error-codes.ts)의 코드 테이블을 기준으로 생성됩니다.
 - 표준 에러 메시지 포맷은 항상 `4XX SOME_CODE - message @func()` 형식입니다.
 
 ## 모니터링
@@ -166,10 +170,15 @@ export interface StorageSupportable<T extends Model> {
 - `SessionLayerOptions`는 `onEvent(event)`와 `onMetric(metric)` callback을 지원합니다.
 - `SessionLayerOptions.logger(entry)`와 `ChatSyncClientOptions.logger(entry)`로 진단 로그를 받을 수 있습니다.
 - `detailedLogging=false`이면 `debug` 로그는 억제되고, `info/warn/error`는 계속 남길 수 있습니다.
+- `ChatSyncClientV2`는 `onMonitorUpdate()`와 `getMonitorSnapshot()`을 통해 동기화 엔진의 현재 상태를
+  실시간으로 받을 수 있어 React 같은 UI에서 바로 state로 바인딩하기 쉽습니다.
 - 주요 이벤트 예시:
   `connect.started`, `connect.succeeded`, `handshake.started`, `request.retrying`, `heartbeat.timeout`, `chunk.upload.completed`
 - 주요 지표 예시:
   `connect.latency_ms`, `handshake.latency_ms`, `request.duration_ms`, `request.retry_count`, `duplicate_message_count`, `chunk.upload.duration_ms`
+- 채팅 sync 레이어는 `message.loop.pending_visible_ms`, `message.loop.confirmed_visible_ms`를 통해
+  전송 시작 후 내 화면에 pending/confirmed 상태로 보일 때까지의 루프 시간을 측정할 수 있습니다.
+- monitor snapshot에는 `queueDepth`, `activeSyncs`, `roomsNeedingSync`, `pendingOutboundMessages`, room별 `needsSync` / `syncBackoffUntil` 등이 포함됩니다.
 - 주요 진단 로그 예시:
   `handshake.sent`, `request.failed`, `message.duplicate_ignored`, `sync.deferred_by_freshness_budget`, `sync.backoff_scheduled`, `scheduler.selected_room`
 
@@ -215,19 +224,19 @@ npm run spec
 
 이 프로젝트는 문서와 코드 둘 다 검증 대상으로 봅니다.
 
-- 구현 규칙: [docs/module-spec.md](/Users/dujung/Documents/ServerlessSocket/docs/module-spec.md)
-- 시나리오 기준: [src/test-scenarios.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.ts)
-- 시나리오 카탈로그 검증: [src/test-scenarios.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.spec.ts)
-- mock 서버 통합 검증: [src/mock-server.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.spec.ts)
-- 클라이언트 비즈니스/세션 레이어 검증: [src/client/profile-client.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/profile-client.spec.ts)
-- client facade와 `client-v1` export 정합성 검증: [src/client/client-v1-compat.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/client-v1-compat.spec.ts)
-- 브라우저 번들 호환성 검증: [src/client/browser-compat.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/browser-compat.spec.ts)
-- conformance 검증: [src/conformance.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/conformance.spec.ts)
-- 저장소 계약 검증: [src/core/storage.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.spec.ts)
-- 에러 포맷/래퍼 검증: [src/core/errors.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/errors.spec.ts)
-- 공통 시간 보정 검증: [src/core/time.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/time.spec.ts)
-- 클라이언트 에러 해석 검증: [src/client/error-handling.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/error-handling.spec.ts)
-- 연결 신뢰성 검증: [src/client/session-layer.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/session-layer.spec.ts)
+- 구현 규칙: [docs/module-spec.md](docs/module-spec.md)
+- 시나리오 기준: [src/test-scenarios.ts](src/test-scenarios.ts)
+- 시나리오 카탈로그 검증: [src/test-scenarios.spec.ts](src/test-scenarios.spec.ts)
+- mock 서버 통합 검증: [src/mock-server.spec.ts](src/mock-server.spec.ts)
+- 클라이언트 비즈니스/세션 레이어 검증: [src/client/profile-client.spec.ts](src/client/profile-client.spec.ts)
+- client facade와 `client-v1` export 정합성 검증: [src/client/client-v1-compat.spec.ts](src/client/client-v1-compat.spec.ts)
+- 브라우저 번들 호환성 검증: [src/client/browser-compat.spec.ts](src/client/browser-compat.spec.ts)
+- conformance 검증: [src/conformance.spec.ts](src/conformance.spec.ts)
+- 저장소 계약 검증: [src/core/storage.spec.ts](src/core/storage.spec.ts)
+- 에러 포맷/래퍼 검증: [src/core/errors.spec.ts](src/core/errors.spec.ts)
+- 공통 시간 보정 검증: [src/core/time.spec.ts](src/core/time.spec.ts)
+- 클라이언트 에러 해석 검증: [src/client/error-handling.spec.ts](src/client/error-handling.spec.ts)
+- 연결 신뢰성 검증: [src/client/session-layer.spec.ts](src/client/session-layer.spec.ts)
 
 ## conformance 방향
 
@@ -244,11 +253,11 @@ mock 서버와 실제 서버는 같은 시나리오와 같은 로그 계약으�
 REAL_SERVER_URL=wss://example.com/ws npm run spec
 ```
 
-브라우저 smoke 페이지는 [public/browser-compat.html](/Users/dujung/Documents/ServerlessSocket/public/browser-compat.html) 에서 확인할 수 있습니다.
+브라우저 smoke 페이지는 [public/browser-compat.html](public/browser-compat.html) 에서 확인할 수 있습니다.
 
 ## TODO
 
-추가 개선 후보는 [docs/todo.md](/Users/dujung/Documents/ServerlessSocket/docs/todo.md) 에 정리합니다.
+추가 개선 후보는 [docs/todo.md](docs/todo.md) 에 정리합니다.
 
 ## 다음 추천 단계
 

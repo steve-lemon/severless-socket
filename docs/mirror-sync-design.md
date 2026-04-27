@@ -425,5 +425,5 @@ heartbeat는 단순 keepalive를 넘어서 lightweight sync hint 채널로 활�
 1. `room-scoped serverSeq`를 기준으로 한 데이터 모델 초안 작성
 2. `chat.tail.updated`와 `chat.sync.range` 프로토콜 시안 고정
 3. `Mirror State Store`의 상태 전이 다이어그램 작성
-4. throttle 상황을 포함한 sync engine 시나리오를 [test-scenarios.md](/Users/dujung/Documents/ServerlessSocket/docs/test-scenarios.md) 에 추가
+4. throttle 상황을 포함한 sync engine 시나리오를 [test-scenarios.md](./test-scenarios.md) 에 추가
 5. 추후 `mock chat room` 기반 loopback spec으로 실험

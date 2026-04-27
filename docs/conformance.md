@@ -45,13 +45,13 @@ mock 서버는 `serverless-socket-log/v1` 스키마로 로그를 출력한다.
 - `messageId` -> `<message>`
 - timestamp는 비교 대상에서 제외
 
-정규화 유틸은 [src/core/logger.ts](/Users/dujung/Documents/ServerlessSocket/src/core/logger.ts)에 있다.
+정규화 유틸은 [src/core/logger.ts](../src/core/logger.ts)에 있다.
 
 ## conformance 유틸
 
 공용 trace 수집과 비교 유틸:
 
-- [src/core/conformance.ts](/Users/dujung/Documents/ServerlessSocket/src/core/conformance.ts)
+- [src/core/conformance.ts](../src/core/conformance.ts)
 
 현재 제공 기능:
 

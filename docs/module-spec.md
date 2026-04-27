@@ -316,6 +316,9 @@
 - `info/warn/error` 수준 로그는 상세 로그 비활성화 상태에서도 문제 원인 추적에 필요한 범위로 유지하는 것을 권장한다.
 - 연결 상태 변경 이벤트 제공
 - 메시지 송수신 메트릭 훅 제공
+- 채팅형 비즈니스 레이어에서는 `sendMessage()` 시작부터 로컬 화면에 pending/confirmed 상태로 반영될 때까지의 루프 시간을 측정할 수 있어야 한다.
+- 동기화 엔진은 UI 프레임워크가 쉽게 구독할 수 있도록 집계 스냅샷 기반 모니터링 callback을 제공하는 것을 권장한다.
+- 모니터링 스냅샷은 최소 `queueDepth`, `activeSyncs`, `roomsNeedingSync`, `pendingOutboundMessages`, room별 `needsSync`와 `syncBackoffUntil`을 포함하는 것이 좋다.
 - 로그 항목은 최소 `source`, `level`, `event`, `at`, `connectionId`, `sessionId`, `requestId` 또는 `roomId`, `details`를 담을 수 있어야 한다.
 - 중요 로그 포인트는 최소 연결 시작/성공/실패, handshake 송신/완료/실패, request 시작/성공/실패/재시도, heartbeat timeout, duplicate 무시, chunk upload 진행/완료/실패, sync enqueue/start/complete/fail/backoff/scheduler 선택을 포함하는 것을 권장한다.
 
@@ -761,7 +764,7 @@ export interface ProfileServiceClient {
 - 연결 timeout / handshake timeout / heartbeat timeout
 - read 계열 요청의 제한적 자동 복구와 `messageId` 기반 중복 억제
 
-추가 개선 backlog는 [docs/todo.md](/Users/dujung/Documents/ServerlessSocket/docs/todo.md) 에서 관리한다.
+추가 개선 backlog는 [docs/todo.md](./todo.md) 에서 관리한다.
 
 ### 16.3 온라인 협업
 

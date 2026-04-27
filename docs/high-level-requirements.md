@@ -162,6 +162,6 @@
 
 ## 9. 추천 다음 문서
 
-- 상세 규칙: [module-spec.md](/Users/dujung/Documents/ServerlessSocket/docs/module-spec.md)
-- 검증 기준: [test-scenarios.md](/Users/dujung/Documents/ServerlessSocket/docs/test-scenarios.md)
-- 남은 개선 backlog: [todo.md](/Users/dujung/Documents/ServerlessSocket/docs/todo.md)
+- 상세 규칙: [module-spec.md](./module-spec.md)
+- 검증 기준: [test-scenarios.md](./test-scenarios.md)
+- 남은 개선 backlog: [todo.md](./todo.md)

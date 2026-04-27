@@ -207,9 +207,9 @@
 
 ## 소스 오브 트루스
 
-- 시나리오 카탈로그: [src/test-scenarios.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.ts)
-- 카탈로그 검증 spec: [src/test-scenarios.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.spec.ts)
-- 현재 실행 가능한 통합 spec: [src/mock-server.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.spec.ts)
+- 시나리오 카탈로그: [src/test-scenarios.ts](../src/test-scenarios.ts)
+- 카탈로그 검증 spec: [src/test-scenarios.spec.ts](../src/test-scenarios.spec.ts)
+- 현재 실행 가능한 통합 spec: [src/mock-server.spec.ts](../src/mock-server.spec.ts)
 
 ## 바로 실행 가능한 검증
 

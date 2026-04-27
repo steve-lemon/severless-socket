@@ -34,14 +34,14 @@
 
 현재 mock 서버는 아래 코어 모듈을 재사용한다.
 
-- 런타임 코어: [src/core/runtime.ts](/Users/dujung/Documents/ServerlessSocket/src/core/runtime.ts)
-- 패킷 유틸: [src/core/packet.ts](/Users/dujung/Documents/ServerlessSocket/src/core/packet.ts)
-- 구조화 로그: [src/core/logger.ts](/Users/dujung/Documents/ServerlessSocket/src/core/logger.ts)
-- 저장소 추상화: [src/core/storage.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.ts)
-- 타입 계약: [src/core/types.ts](/Users/dujung/Documents/ServerlessSocket/src/core/types.ts)
-- conformance 유틸: [src/core/conformance.ts](/Users/dujung/Documents/ServerlessSocket/src/core/conformance.ts)
+- 런타임 코어: [src/core/runtime.ts](../src/core/runtime.ts)
+- 패킷 유틸: [src/core/packet.ts](../src/core/packet.ts)
+- 구조화 로그: [src/core/logger.ts](../src/core/logger.ts)
+- 저장소 추상화: [src/core/storage.ts](../src/core/storage.ts)
+- 타입 계약: [src/core/types.ts](../src/core/types.ts)
+- conformance 유틸: [src/core/conformance.ts](../src/core/conformance.ts)
 
-엔트리 파일 [src/mock-server.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.ts) 는 WebSocket 바인딩만 담당한다.
+엔트리 파일 [src/mock-server.ts](../src/mock-server.ts) 는 WebSocket 바인딩만 담당한다.
 이 구조 덕분에 실제 서버 구현에서는 transport adapter만 바꿔 붙이고 같은 코어 로직을 재사용할 수 있다.
 
 저장소는 기본적으로 `StorageSupportable<SessionRecord>` 계약을 사용하며, mock은 메모리형 NoSQL 구현을 사용한다.
@@ -229,5 +229,5 @@ MOCK_IDLE_TIMEOUT_MS=15000 MOCK_SESSION_LIFETIME_MS=60000 MOCK_MAX_PACKET_BYTES=
 
 - 이 mock 서버는 실제 서버리스 환경처럼 "연결은 유지되지만 처리 컨텍스트는 매 요청마다 분리"되는 구조를 의도적으로 흉내 낸다.
 - 세션 저장소는 지금은 로컬 메모리지만, 구조상 외부 저장소를 둔 것처럼 분리해 두었다.
-- 자동 검증 코드는 [src/mock-server.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.spec.ts)에 있다.
-- conformance 검증 코드는 [src/conformance.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/conformance.spec.ts)에 있다.
+- 자동 검증 코드는 [src/mock-server.spec.ts](../src/mock-server.spec.ts)에 있다.
+- conformance 검증 코드는 [src/conformance.spec.ts](../src/conformance.spec.ts)에 있다.

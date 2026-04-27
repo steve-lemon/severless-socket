@@ -39,6 +39,7 @@ export interface ChatSyncEvent {
     | "sync.backoff_scheduled"
     | "sync.head_hint_applied"
     | "message.pending"
+    | "message.visible"
     | "message.confirmed";
   at: number;
   roomId: string;
@@ -51,11 +52,56 @@ export interface ChatSyncMetric {
     | "scheduler.queue_depth"
     | "scheduler.active_syncs"
     | "scheduler.background_waiting"
-    | "room.activity_active";
+    | "room.activity_active"
+    | "message.loop.pending_visible_ms"
+    | "message.loop.confirmed_visible_ms";
   value: number;
   at: number;
   roomId?: string;
   tags?: Record<string, string>;
+}
+
+export interface ChatSyncRoomMonitor {
+  roomId: string;
+  priority: SyncPriority;
+  effectivePriority: SyncPriority;
+  isActive: boolean;
+  knownLatestSeq: number;
+  appliedLatestSeq: number;
+  pendingCount: number;
+  confirmedCount: number;
+  needsSync: boolean;
+  consecutiveSyncFailures: number;
+  syncBackoffUntil?: number;
+  latestObservedAt?: number;
+  lastSyncedAt?: number;
+}
+
+export interface ChatSyncMonitorSnapshot {
+  at: number;
+  queueDepth: number;
+  activeSyncs: number;
+  backgroundWaiting: number;
+  watchedRooms: number;
+  activeRooms: number;
+  roomsNeedingSync: number;
+  pendingOutboundMessages: number;
+  maxConcurrentSyncs: number;
+  rooms: ChatSyncRoomMonitor[];
+}
+
+export interface ChatSyncMonitorUpdate {
+  reason:
+    | "room-state"
+    | "scheduler"
+    | "metric"
+    | "event"
+    | "lifecycle";
+  at: number;
+  roomId?: string;
+  event?: ChatSyncEvent;
+  metric?: ChatSyncMetric;
+  snapshot: ChatSyncMonitorSnapshot;
 }
 
 export interface ChatSyncClientOptions {
@@ -72,6 +118,7 @@ export interface ChatSyncClientOptions {
   logger?: (entry: ClientDiagnosticLog) => void;
   onSyncEvent?: (event: ChatSyncEvent) => void;
   onSyncMetric?: (metric: ChatSyncMetric) => void;
+  onMonitorUpdate?: (update: ChatSyncMonitorUpdate) => void;
 }
 
 export interface ChatWatchResponse {

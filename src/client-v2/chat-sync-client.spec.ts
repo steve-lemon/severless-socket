@@ -141,6 +141,106 @@ test("chat sync client reconciles optimistic items by clientMessageId", async ()
   client.dispose();
 });
 
+test("chat sync client measures local display loop timing from send to visible states", async () => {
+  const transport = new FakeSyncTransport();
+  const metrics: ChatSyncMetric[] = [];
+  const syncEvents: ChatSyncEvent[] = [];
+  const client = new ChatSyncClientV2(transport, {
+    onSyncMetric: (metric) => {
+      metrics.push(metric);
+    },
+    onSyncEvent: (event) => {
+      syncEvents.push(event);
+    }
+  });
+
+  await client.watchRoom("room-loop");
+  const sendPromise = client.sendMessage("room-loop", "latency-check");
+  await waitUntil(
+    () => metrics.some((metric) => metric.name === "message.loop.pending_visible_ms"),
+    1_000
+  );
+
+  await delay(10);
+  transport.resolvePendingSend("room-loop", "latency-check", 1);
+  const confirmed = await sendPromise;
+
+  const pendingMetric = metrics.find((metric) => metric.name === "message.loop.pending_visible_ms");
+  const confirmedMetric = metrics.find((metric) => metric.name === "message.loop.confirmed_visible_ms");
+  assert.ok(pendingMetric);
+  assert.ok(confirmedMetric);
+  assert.equal(pendingMetric.roomId, "room-loop");
+  assert.equal(confirmedMetric.roomId, "room-loop");
+  assert.equal(confirmedMetric.tags?.clientMessageId, confirmed.clientMessageId);
+  assert.ok(confirmedMetric.value >= pendingMetric.value);
+  assert.ok(
+    syncEvents.some(
+      (event) =>
+        event.type === "message.visible" &&
+        event.roomId === "room-loop" &&
+        event.details?.phase === "pending"
+    )
+  );
+  assert.ok(
+    syncEvents.some(
+      (event) =>
+        event.type === "message.visible" &&
+        event.roomId === "room-loop" &&
+        event.details?.phase === "confirmed"
+    )
+  );
+
+  client.dispose();
+});
+
+test("chat sync client exposes monitor snapshot updates suitable for realtime UI binding", async () => {
+  const transport = new FakeSyncTransport();
+  transport.holdNextSync("room-monitor");
+  transport.setWatchLatestSeq("room-monitor", 1);
+  const optionUpdates: Array<{ reason: string; queueDepth: number; watchedRooms: number }> = [];
+  const subscribedUpdates: Array<{ reason: string; activeSyncs: number; pendingOutboundMessages: number }> = [];
+  const client = new ChatSyncClientV2(transport, {
+    onMonitorUpdate: (update) => {
+      optionUpdates.push({
+        reason: update.reason,
+        queueDepth: update.snapshot.queueDepth,
+        watchedRooms: update.snapshot.watchedRooms
+      });
+    }
+  });
+
+  const unsubscribe = client.onMonitorUpdate((update) => {
+    subscribedUpdates.push({
+      reason: update.reason,
+      activeSyncs: update.snapshot.activeSyncs,
+      pendingOutboundMessages: update.snapshot.pendingOutboundMessages
+    });
+  });
+
+  assert.equal(subscribedUpdates[0]?.reason, "lifecycle");
+  assert.equal(client.getMonitorSnapshot().watchedRooms, 0);
+
+  await client.watchRoom("room-monitor");
+  await waitUntil(() => transport.pendingHeldSyncCount() === 1, 1_000);
+
+  const snapshot = client.getMonitorSnapshot();
+  assert.equal(snapshot.watchedRooms, 1);
+  assert.equal(snapshot.activeSyncs, 1);
+  assert.equal(snapshot.rooms[0]?.roomId, "room-monitor");
+  assert.equal(snapshot.rooms[0]?.needsSync, true);
+  assert.ok(optionUpdates.some((update) => update.reason === "room-state" && update.watchedRooms >= 1));
+  assert.ok(subscribedUpdates.some((update) => update.reason === "scheduler" && update.activeSyncs >= 1));
+
+  transport.releaseHeldSync("room-monitor");
+  await waitUntil(() => client.getRoomSnapshot("room-monitor")?.appliedLatestSeq === 1, 2_000);
+
+  const settled = client.getMonitorSnapshot();
+  assert.equal(settled.rooms[0]?.needsSync, false);
+
+  unsubscribe();
+  client.dispose();
+});
+
 test("chat sync auto-demotes inactive room after idle timeout and can re-promote on send", async () => {
   const transport = new FakeSyncTransport();
   const syncEvents: ChatSyncEvent[] = [];

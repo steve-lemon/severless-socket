@@ -4,7 +4,7 @@
 
 원칙:
 
-- 이미 [docs/module-spec.md](/Users/dujung/Documents/ServerlessSocket/docs/module-spec.md) 에서 고정한 계약은 여기서 다시 흔들지 않는다.
+- 이미 [docs/module-spec.md](./module-spec.md) 에서 고정한 계약은 여기서 다시 흔들지 않는다.
 - TODO는 “기능 확장”, “정책 구체화”, “실서버 적용”, “추가 검증” 관점으로만 적는다.
 - 각 항목은 구현 전 `spec.ts` 또는 conformance 시나리오로 먼저 구체화하는 것을 권장한다.
 

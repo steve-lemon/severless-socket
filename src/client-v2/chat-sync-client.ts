@@ -9,6 +9,8 @@ import type {
   ChatSyncEvent,
   ChatSyncMetric,
   ChatSyncItem,
+  ChatSyncMonitorSnapshot,
+  ChatSyncMonitorUpdate,
   ChatSyncRangeResponse,
   ChatWatchResponse,
   SyncPriority,
@@ -36,6 +38,14 @@ interface RoomState {
   latestObservedAt?: number;
   currentBatchSize: number;
   activityTimeout?: ReturnType<typeof setTimeout>;
+  outboundLoopMetrics: Map<
+    string,
+    {
+      startedAt: number;
+      pendingVisibleAt?: number;
+      confirmedVisibleAt?: number;
+    }
+  >;
 }
 
 const DEFAULT_PRIORITY: SyncPriority = 1;
@@ -51,6 +61,7 @@ const DEFAULT_ACTIVE_ROOM_IDLE_MS = 30_000;
 const DEFAULT_EVENT_LISTENER = () => {};
 const DEFAULT_METRIC_LISTENER = () => {};
 const DEFAULT_LOGGER = () => {};
+const DEFAULT_MONITOR_LISTENER = () => {};
 
 export class ChatSyncClientV2 {
   private readonly rooms = new Map<string, RoomState>();
@@ -66,9 +77,11 @@ export class ChatSyncClientV2 {
   private readonly activeRoomIdleMs: number;
   private readonly onSyncEventCallback: (event: ChatSyncEvent) => void;
   private readonly onSyncMetricCallback: (metric: ChatSyncMetric) => void;
+  private readonly onMonitorUpdateCallback: (update: ChatSyncMonitorUpdate) => void;
   private readonly detailedLogging: boolean;
   private readonly logger: (entry: ClientDiagnosticLog) => void;
   private readonly queuedRoomsByPriority = new Map<SyncPriority, string[]>();
+  private readonly monitorListeners = new Set<(update: ChatSyncMonitorUpdate) => void>();
   private processing = false;
   private activeSyncs = 0;
   private lastServedPriority?: SyncPriority;
@@ -94,6 +107,7 @@ export class ChatSyncClientV2 {
     this.activeRoomIdleMs = Math.max(250, options.activeRoomIdleMs ?? DEFAULT_ACTIVE_ROOM_IDLE_MS);
     this.onSyncEventCallback = options.onSyncEvent ?? DEFAULT_EVENT_LISTENER;
     this.onSyncMetricCallback = options.onSyncMetric ?? DEFAULT_METRIC_LISTENER;
+    this.onMonitorUpdateCallback = options.onMonitorUpdate ?? DEFAULT_MONITOR_LISTENER;
     this.detailedLogging = options.detailedLogging ?? false;
     this.logger = options.logger ?? DEFAULT_LOGGER;
     this.unsubscribeHook = this.transport.onHook((hook) => {
@@ -121,6 +135,7 @@ export class ChatSyncClientV2 {
         state.activityTimeout = undefined;
       }
     }
+    this.emitMonitorUpdate("lifecycle");
   }
 
   onRoomUpdated(listener: (snapshot: ChatRoomSnapshot) => void): () => void {
@@ -130,9 +145,54 @@ export class ChatSyncClientV2 {
     };
   }
 
+  onMonitorUpdate(listener: (update: ChatSyncMonitorUpdate) => void): () => void {
+    this.monitorListeners.add(listener);
+    listener({
+      reason: "lifecycle",
+      at: nowMs(),
+      snapshot: this.getMonitorSnapshot()
+    });
+    return () => {
+      this.monitorListeners.delete(listener);
+    };
+  }
+
   getRoomSnapshot(roomId: string): ChatRoomSnapshot | undefined {
     const state = this.rooms.get(roomId);
     return state ? this.toSnapshot(state) : undefined;
+  }
+
+  getMonitorSnapshot(): ChatSyncMonitorSnapshot {
+    const queueDepth = [...this.queuedRoomsByPriority.values()].reduce((sum, queue) => sum + queue.length, 0);
+    const rooms = [...this.rooms.values()]
+      .map((state) => ({
+        roomId: state.roomId,
+        priority: state.basePriority,
+        effectivePriority: state.effectivePriority,
+        isActive: state.isActive,
+        knownLatestSeq: state.knownLatestSeq,
+        appliedLatestSeq: state.appliedLatestSeq,
+        pendingCount: state.pendingItems.size,
+        confirmedCount: state.confirmedItems.size,
+        needsSync: state.knownLatestSeq > state.appliedLatestSeq,
+        consecutiveSyncFailures: state.consecutiveSyncFailures,
+        syncBackoffUntil: state.syncBackoffUntil,
+        latestObservedAt: state.latestObservedAt,
+        lastSyncedAt: state.lastSyncedAt
+      }))
+      .sort((left, right) => left.roomId.localeCompare(right.roomId));
+    return {
+      at: nowMs(),
+      queueDepth,
+      activeSyncs: this.activeSyncs,
+      backgroundWaiting: rooms.filter((room) => !room.isActive && room.needsSync).length,
+      watchedRooms: rooms.length,
+      activeRooms: rooms.filter((room) => room.isActive).length,
+      roomsNeedingSync: rooms.filter((room) => room.needsSync).length,
+      pendingOutboundMessages: rooms.reduce((sum, room) => sum + room.pendingCount, 0),
+      maxConcurrentSyncs: this.maxConcurrentSyncs,
+      rooms
+    };
   }
 
   async watchRoom(roomId: string, options: WatchRoomOptions = {}): Promise<ChatRoomSnapshot> {
@@ -164,6 +224,7 @@ export class ChatSyncClientV2 {
       this.requestSync(state, "watch");
     }
     this.touchRoomActivity(state, state.isActive);
+    this.emitMonitorUpdate("room-state", roomId);
     return this.toSnapshot(state);
   }
 
@@ -192,12 +253,14 @@ export class ChatSyncClientV2 {
     }
     this.touchRoomActivity(state, isActive);
     this.emitRoomSnapshot(state);
+    this.emitMonitorUpdate("room-state", roomId);
   }
 
   async sendMessage(roomId: string, text: string): Promise<ChatSyncItem> {
     const state = this.ensureRoom(roomId, DEFAULT_PRIORITY);
     this.promoteRoomToActive(state, "send");
     const clientMessageId = createClientMessageId();
+    const startedAt = nowMs();
     const pendingItem: ChatSyncItem = {
       id: `pending:${clientMessageId}`,
       type: "chat-message",
@@ -209,6 +272,7 @@ export class ChatSyncClientV2 {
       createdAt: nowMs(),
       state: "pending"
     };
+    state.outboundLoopMetrics.set(clientMessageId, { startedAt });
     state.pendingItems.set(clientMessageId, pendingItem);
     this.emitSyncEvent("message.pending", roomId, state.basePriority, {
       clientMessageId
@@ -217,6 +281,8 @@ export class ChatSyncClientV2 {
       clientMessageId
     }, roomId);
     this.emitRoomSnapshot(state);
+    this.emitMonitorUpdate("room-state", roomId);
+    this.captureOutboundVisibility(state, clientMessageId, "pending");
 
     const confirmed = await this.transport.invoke<ChatMessage>(
       "chat.send",
@@ -233,6 +299,8 @@ export class ChatSyncClientV2 {
       serverSeq: confirmed.serverSeq
     }, roomId);
     this.emitRoomSnapshot(state);
+    this.emitMonitorUpdate("room-state", roomId);
+    this.captureOutboundVisibility(state, clientMessageId, "confirmed");
     return nextItem;
   }
 
@@ -262,6 +330,7 @@ export class ChatSyncClientV2 {
     state.hasFreshTailPriority = true;
     state.effectivePriority = 0;
     this.emitRoomSnapshot(state);
+    this.emitMonitorUpdate("room-state", roomId);
     this.requestSync(state, "tail-hook");
   }
 
@@ -297,6 +366,7 @@ export class ChatSyncClientV2 {
         previousKnownLatestSeq
       }, item.roomId);
       this.emitRoomSnapshot(state);
+      this.emitMonitorUpdate("room-state", item.roomId);
       if (state.knownLatestSeq > state.appliedLatestSeq) {
         this.requestSync(state, "head-hint");
       }
@@ -319,6 +389,7 @@ export class ChatSyncClientV2 {
       appliedLatestSeq: 0,
       confirmedItems: new Map<number, ChatSyncItem>(),
       pendingItems: new Map<string, ChatSyncItem>(),
+      outboundLoopMetrics: new Map(),
       consecutiveSyncFailures: 0,
       currentBatchSize: this.syncBatchSize
     };
@@ -347,6 +418,7 @@ export class ChatSyncClientV2 {
         queueDepth: queue.length
       }, roomId);
       this.emitSchedulerMetrics();
+      this.emitMonitorUpdate("scheduler", roomId);
     }
     void this.processSyncQueue();
   }
@@ -371,9 +443,11 @@ export class ChatSyncClientV2 {
           launched = true;
           this.activeSyncs += 1;
           this.emitSchedulerMetrics();
+          this.emitMonitorUpdate("scheduler", state.roomId);
           void this.syncRoom(state).finally(() => {
             this.activeSyncs -= 1;
             this.emitSchedulerMetrics();
+            this.emitMonitorUpdate("scheduler", state.roomId);
             void this.processSyncQueue();
           });
         }
@@ -499,6 +573,7 @@ export class ChatSyncClientV2 {
         appliedLatestSeq: state.appliedLatestSeq
       }, state.roomId);
       this.emitRoomSnapshot(state);
+      this.emitMonitorUpdate("room-state", state.roomId);
       if (response.hasMore || state.appliedLatestSeq < state.knownLatestSeq) {
         this.requestSync(state, "has-more");
       }
@@ -532,6 +607,7 @@ export class ChatSyncClientV2 {
         backoffMs,
         currentBatchSize: state.currentBatchSize
       }, state.roomId);
+      this.emitMonitorUpdate("room-state", state.roomId);
       this.scheduleRetryAfterBackoff(state);
     }
   }
@@ -623,6 +699,7 @@ export class ChatSyncClientV2 {
         roomId: state.roomId,
         tags: { source }
       });
+      this.emitMonitorUpdate("room-state", state.roomId);
     }
     this.touchRoomActivity(state, true);
   }
@@ -655,6 +732,7 @@ export class ChatSyncClientV2 {
         tags: { source: "idle" }
       });
       this.emitRoomSnapshot(state);
+      this.emitMonitorUpdate("room-state", state.roomId);
     }, this.activeRoomIdleMs);
   }
 
@@ -730,19 +808,77 @@ export class ChatSyncClientV2 {
     }
   }
 
+  private captureOutboundVisibility(
+    state: RoomState,
+    clientMessageId: string,
+    phase: "pending" | "confirmed"
+  ): void {
+    const tracker = state.outboundLoopMetrics.get(clientMessageId);
+    if (!tracker) {
+      return;
+    }
+
+    const visibleAt = nowMs();
+    if (phase === "pending") {
+      if (tracker.pendingVisibleAt !== undefined) {
+        return;
+      }
+      tracker.pendingVisibleAt = visibleAt;
+      const durationMs = visibleAt - tracker.startedAt;
+      this.emitMetric("message.loop.pending_visible_ms", durationMs, {
+        roomId: state.roomId,
+        tags: { clientMessageId }
+      });
+      this.emitSyncEvent("message.visible", state.roomId, state.basePriority, {
+        clientMessageId,
+        phase,
+        durationMs
+      });
+      this.log("info", "message.visible", {
+        clientMessageId,
+        phase,
+        durationMs
+      }, state.roomId);
+      return;
+    }
+
+    if (tracker.confirmedVisibleAt !== undefined) {
+      return;
+    }
+    tracker.confirmedVisibleAt = visibleAt;
+    const durationMs = visibleAt - tracker.startedAt;
+    this.emitMetric("message.loop.confirmed_visible_ms", durationMs, {
+      roomId: state.roomId,
+      tags: { clientMessageId }
+    });
+    this.emitSyncEvent("message.visible", state.roomId, state.basePriority, {
+      clientMessageId,
+      phase,
+      durationMs
+    });
+    this.log("info", "message.visible", {
+      clientMessageId,
+      phase,
+      durationMs
+    }, state.roomId);
+    state.outboundLoopMetrics.delete(clientMessageId);
+  }
+
   private emitSyncEvent(
     type: ChatSyncEvent["type"],
     roomId: string,
     priority: SyncPriority,
     details?: Record<string, unknown>
   ): void {
-    this.onSyncEventCallback({
+    const event: ChatSyncEvent = {
       type,
       roomId,
       priority,
       details,
       at: nowMs()
-    });
+    };
+    this.onSyncEventCallback(event);
+    this.emitMonitorUpdate("event", roomId, event);
   }
 
   private emitMetric(
@@ -750,12 +886,34 @@ export class ChatSyncClientV2 {
     value: number,
     fields: Omit<ChatSyncMetric, "name" | "value" | "at"> = {}
   ): void {
-    this.onSyncMetricCallback({
+    const metric: ChatSyncMetric = {
       name,
       value,
       at: nowMs(),
       ...fields
-    });
+    };
+    this.onSyncMetricCallback(metric);
+    this.emitMonitorUpdate("metric", fields.roomId, undefined, metric);
+  }
+
+  private emitMonitorUpdate(
+    reason: ChatSyncMonitorUpdate["reason"],
+    roomId?: string,
+    event?: ChatSyncEvent,
+    metric?: ChatSyncMetric
+  ): void {
+    const update: ChatSyncMonitorUpdate = {
+      reason,
+      at: nowMs(),
+      roomId,
+      event,
+      metric,
+      snapshot: this.getMonitorSnapshot()
+    };
+    this.onMonitorUpdateCallback(update);
+    for (const listener of this.monitorListeners) {
+      listener(update);
+    }
   }
 
   private log(
