@@ -83,6 +83,8 @@
 
 - [docs/module-spec.md](/Users/dujung/Documents/ServerlessSocket/docs/module-spec.md)
   프로젝트의 상위 스펙, 용어, 프로토콜, 설계 원칙
+- [docs/high-level-requirements.md](/Users/dujung/Documents/ServerlessSocket/docs/high-level-requirements.md)
+  구현 상세와 분리된 제품 수준 요구사항과 throttle 대응 재설계 방향
 - [docs/mock-server.md](/Users/dujung/Documents/ServerlessSocket/docs/mock-server.md)
   mock 서버 동작, 실행법, 패킷 정책
 - [docs/conformance.md](/Users/dujung/Documents/ServerlessSocket/docs/conformance.md)

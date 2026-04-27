@@ -48,17 +48,36 @@
 
 ## 관측 / 운영
 
+- `SessionMonitorEvent` / `SessionMetric`의 공개 계약을 안정화하고 버전 관리 규칙 추가
+- monitoring callback의 이벤트 순서 보장 범위와 예외 케이스 문서화
+- 최종 실패 시 `request.failed` 이벤트를 일관되게 발생시키도록 정리
+- monitoring callback용 redaction 정책 추가:
+  auth token, thumbnail data, 임시 파일 경로, 내부 request payload
 - 연결 상태 변화 이벤트를 공개 API로 노출
 - metrics hook 추가:
   connect latency, handshake latency, retry count, timeout count
+- logger / OpenTelemetry / metrics backend로 바로 연결할 수 있는 adapter helper 추가
 - structured log와 client log schema 통합
 - debug/info/warn/error 레벨별 logger contract 정리
+
+## 성능 / 자원 관리
+
+- chunk upload의 병렬 전송을 기본 정책으로 올릴지 재검토:
+  서버 측 per-transfer 동시성 제어와 함께 spec로 먼저 고정
+- 장시간 세션에서 dedupe cache의 메모리 사용량 상한과 eviction 정책 구체화
+- 큰 `response.chunk` 재조립 시 메모리 사용량을 줄이는 streaming 또는 incremental assemble 전략 검토
+- `receivedFiles` 같은 부가 메타데이터가 커질 때 packet size budgeting 규칙 보강
+- transfer 임시 파일의 lifecycle 정리:
+  finalize 성공, finalize 실패, timeout, 중단된 업로드 각각의 cleanup 정책 필요
 
 ## 검증 / 시나리오
 
 - `AUTH-003` 실제 spec 구현
 - `CONN-003` primary/standby 승격 spec 구현
 - `PACK-004` 역순/중복 chunk 재조립 spec 구현
+- monitoring callback의 순서/중복/최종 실패 이벤트 spec 추가
+- 대용량 finalize 업로드의 temp file cleanup spec 추가
+- 큰 응답 chunk 재조립의 memory pressure spec 또는 stress test 추가
 - `RELY-002` reconnect 중 pending queue 유지 spec 구현
 - `RELY-003` close code 기반 reconnect 분기 spec 구현
 - real server conformance suite를 CI opt-in 단계로 정리
