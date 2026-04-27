@@ -1,7 +1,10 @@
 export type SocketErrorCode =
+  | "CONNECTION_TIMEOUT"
   | "HANDSHAKE_PREPARE_FAILED"
+  | "HANDSHAKE_TIMEOUT"
   | "CONNECTION_CLOSED"
   | "WEBSOCKET_ERROR"
+  | "PONG_TIMEOUT"
   | "CLIENT_DISCONNECTED"
   | "SOCKET_NOT_CONNECTED"
   | "REQUEST_TIMEOUT"
@@ -26,12 +29,26 @@ export interface SocketErrorCodeSpec {
 }
 
 export const SOCKET_ERROR_CODE_TABLE: Record<SocketErrorCode, SocketErrorCodeSpec> = {
+  CONNECTION_TIMEOUT: {
+    statusCode: 408,
+    nameCode: "CONNECTION_TIMEOUT",
+    retryable: true,
+    defaultMessage: "WebSocket connection did not open before the timeout.",
+    requiredAction: "Create a new connection and retry according to reconnect policy."
+  },
   HANDSHAKE_PREPARE_FAILED: {
     statusCode: 400,
     nameCode: "HANDSHAKE_PREPARE_FAILED",
     retryable: false,
     defaultMessage: "Failed to prepare session handshake.",
     requiredAction: "Inspect client request construction and do not auto-retry."
+  },
+  HANDSHAKE_TIMEOUT: {
+    statusCode: 408,
+    nameCode: "HANDSHAKE_TIMEOUT",
+    retryable: true,
+    defaultMessage: "Session handshake did not complete before the timeout.",
+    requiredAction: "Create a new connection and retry session recovery if policy allows."
   },
   CONNECTION_CLOSED: {
     statusCode: 409,
@@ -46,6 +63,13 @@ export const SOCKET_ERROR_CODE_TABLE: Record<SocketErrorCode, SocketErrorCodeSpe
     retryable: true,
     defaultMessage: "WebSocket error occurred.",
     requiredAction: "Inspect network state and retry with a new connection if policy allows."
+  },
+  PONG_TIMEOUT: {
+    statusCode: 408,
+    nameCode: "PONG_TIMEOUT",
+    retryable: true,
+    defaultMessage: "Heartbeat acknowledgement was not received before the timeout.",
+    requiredAction: "Close the stale connection and recover with a new connection if policy allows."
   },
   CLIENT_DISCONNECTED: {
     statusCode: 409,

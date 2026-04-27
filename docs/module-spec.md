@@ -179,6 +179,7 @@
 - 고정 웹소켓 엔드포인트로 연결할 수 있어야 한다.
 - 초기 연결 후 인증을 수행하고 세션 생성 또는 기존 세션 복구를 시도할 수 있어야 한다.
 - 연결 상태 이벤트를 제공해야 한다.
+- 연결 수립 timeout과 handshake timeout을 별도로 관리할 수 있어야 한다.
 - 재연결 백오프 정책을 제공해야 한다.
 - 최대 연결 수명에 대비해 proactive reconnect 옵션을 제공해야 한다.
 - 종료된 연결 인스턴스는 다시 열지 않고, 항상 새 연결 인스턴스를 생성해야 한다.
@@ -214,6 +215,7 @@
 - idle disconnect 회피를 위해 heartbeat를 주기적으로 보낸다.
 - 기본 heartbeat 주기는 60~120초 범위를 권장한다.
 - heartbeat timeout을 통해 dead connection 감지를 수행해야 한다.
+- pong 미수신 시 stale connection으로 판단하고 연결을 종료한 뒤 새 연결 생성 경로로 복구해야 한다.
 
 ### 6.4 메시징
 
@@ -238,6 +240,8 @@
 - ack 기반 재시도 정책을 선택적으로 활성화할 수 있어야 한다.
 - 재연결 중 보류 메시지 큐를 유지할 수 있어야 한다.
 - 중복 전송 가능성을 고려하여 dedupe 키 사용을 지원해야 한다.
+- 수신한 `messageId`에 대한 최근 중복 제거 캐시를 유지해서 hook/response 중복 전달을 억제할 수 있어야 한다.
+- 비정상 연결 종료 시 in-flight request는 무한 대기시키지 말고 명시적 연결 종료 에러로 정리해야 한다.
 
 ### 6.5.1 순서와 중복 규칙
 
@@ -697,6 +701,22 @@ export interface ServerlessSocketClient {
 - chunked transfer
 - 진행률 이벤트
 - 실패 chunk 재시도
+
+## 17. 현재 고정 범위
+
+현재 문서 기준으로 구현 고정 대상으로 보는 항목:
+
+- 연결과 세션의 분리
+- 종료된 연결의 재사용 금지
+- 기발급 토큰 기반 인증
+- `StorageSupportable` 기반 NoSQL 저장 계약
+- `4KB` 기본 패킷 제한과 auto chunk
+- `nowMs()` 기반 공통 시간 소스
+- 에러 코드 테이블 기반 `SocketError`
+- 연결 timeout / handshake timeout / heartbeat timeout
+- read 계열 요청의 제한적 자동 복구와 `messageId` 기반 중복 억제
+
+추가 개선 backlog는 [docs/todo.md](/Users/dujung/Documents/ServerlessSocket/docs/todo.md) 에서 관리한다.
 
 ### 16.3 온라인 협업
 

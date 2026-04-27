@@ -12,11 +12,22 @@ export interface HookEvent<TData = unknown> {
   data: TData;
 }
 
+export interface InvokeOptions {
+  retryable?: boolean;
+  recoveryTimeoutMs?: number;
+}
+
 export interface SessionLayerOptions {
   url: string;
   authToken: string;
   clientKind?: "browser" | "node" | "unknown";
+  connectTimeoutMs?: number;
+  handshakeTimeoutMs?: number;
   requestTimeoutMs?: number;
+  recoveryTimeoutMs?: number;
+  heartbeatIntervalMs?: number;
+  heartbeatTimeoutMs?: number;
+  maxRecentMessageIds?: number;
   reconnect?: boolean;
   sessionStore?: SessionReferenceStore;
   webSocketFactory?: (url: string) => WebSocketLike;
@@ -36,6 +47,8 @@ export interface SessionSnapshot {
   connectionId?: string;
   sessionId?: string;
   connected: boolean;
+  reconnecting?: boolean;
+  lastActivityAt?: number;
 }
 
 export interface ProfileService {

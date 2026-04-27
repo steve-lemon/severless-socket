@@ -6,7 +6,7 @@ export class ProfileServiceClient implements ProfileService {
   constructor(private readonly sessionLayer: SessionClientLayer) {}
 
   async getProfile(id: string): Promise<Profile> {
-    return this.sessionLayer.invoke<Profile>("profile.get", { id });
+    return this.sessionLayer.invoke<Profile>("profile.get", { id }, { retryable: true });
   }
 
   async setProfile(id: string, updates: Partial<Profile> = {}): Promise<Profile> {

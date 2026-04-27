@@ -179,6 +179,19 @@
 - 자동화:
   close code 파라미터 통합 spec
 
+### RELY-004
+
+- 제목: retryable read request 자동 복구
+- 목표: `getProfile()` 같은 읽기 요청이 timeout 또는 연결 손실 후 새 연결에서 재전송되는지 검증한다.
+- 준비 상태:
+  활성 세션, retryable request 정책 활성화
+- 절차:
+  읽기 요청 전송 후 timeout 또는 연결 종료 유도, 새 연결에서 `session.resume`, 요청 재전송
+- 기대 결과:
+  recovery window 안에서는 정상 응답 반환, recovery window 초과 시 최종 error, 중복 응답은 무시
+- 자동화:
+  fake socket 기반 세션 레이어 spec
+
 ## 소스 오브 트루스
 
 - 시나리오 카탈로그: [src/test-scenarios.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.ts)
@@ -192,6 +205,7 @@
 - `CONN-001`
 - `PACK-002`
 - `PACK-003`
+- `RELY-004`
 
 실행 명령:
 

@@ -28,6 +28,7 @@
 - `StorageSupportable` 기반 NoSQL 스타일 저장소 추상화
 - 표준 `SocketError` 기반 에러 포맷과 래핑
 - 공통 시간 소스 기반 서버 시간 보정 구조
+- 연결 타임아웃, handshake 타임아웃, heartbeat, 중복 messageId 제거를 포함한 신뢰성 연결 레이어
 - 시나리오 카탈로그와 자동 spec
 
 아직 포함되지 않은 것:
@@ -44,7 +45,8 @@
 │   ├── conformance.md
 │   ├── mock-server.md
 │   ├── module-spec.md
-│   └── test-scenarios.md
+│   ├── test-scenarios.md
+│   └── todo.md
 ├── src/
 │   ├── client/
 │   │   ├── profile-client.ts
@@ -85,6 +87,8 @@
   mock 서버와 실제 서버를 어떻게 같은 기준으로 비교할지에 대한 문서
 - [docs/test-scenarios.md](/Users/dujung/Documents/ServerlessSocket/docs/test-scenarios.md)
   구현 기준이 되는 시나리오 기반 테스트 케이스 목록
+- [docs/todo.md](/Users/dujung/Documents/ServerlessSocket/docs/todo.md)
+  현재 스펙을 유지하면서 이후 확장할 개선 backlog
 - [src/core/runtime.ts](/Users/dujung/Documents/ServerlessSocket/src/core/runtime.ts)
   mock과 실제 구현이 공유할 수 있는 서버 런타임 코어
 - [src/client/session-layer.ts](/Users/dujung/Documents/ServerlessSocket/src/client/session-layer.ts)
@@ -183,6 +187,7 @@ npm run spec
 - 에러 포맷/래퍼 검증: [src/core/errors.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/errors.spec.ts)
 - 공통 시간 보정 검증: [src/core/time.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/time.spec.ts)
 - 클라이언트 에러 해석 검증: [src/client/error-handling.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/error-handling.spec.ts)
+- 연결 신뢰성 검증: [src/client/session-layer.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/session-layer.spec.ts)
 
 ## conformance 방향
 
@@ -200,6 +205,10 @@ REAL_SERVER_URL=wss://example.com/ws npm run spec
 ```
 
 브라우저 smoke 페이지는 [public/browser-compat.html](/Users/dujung/Documents/ServerlessSocket/public/browser-compat.html) 에서 확인할 수 있습니다.
+
+## TODO
+
+추가 개선 후보는 [docs/todo.md](/Users/dujung/Documents/ServerlessSocket/docs/todo.md) 에 정리합니다.
 
 ## 다음 추천 단계
 
