@@ -158,6 +158,19 @@
 - 자동화:
   assembler 단위 spec + socket 통합 spec
 
+### PACK-005
+
+- 제목: 대용량 thumbnail chunk upload + finalize
+- 목표: `Profile.thumbnail.data`가 패킷 한도를 넘을 때 chunk upload와 finalize로 완전한 Profile을 저장한다.
+- 준비 상태:
+  활성 세션, 작은 packet limit, thumbnail fixture
+- 절차:
+  `setProfile()` 호출, chunk upload ack 수신, finalize request 전송
+- 기대 결과:
+  서버가 chunk를 조립한 후 완전한 Profile과 수신 파일 메타데이터를 응답하고, 큰 응답은 필요 시 auto chunk 처리됨
+- 자동화:
+  loopback runtime 기반 client/profile integration spec
+
 ### RELY-001
 
 - 제목: ack-required 메시지 ack 수신
@@ -206,6 +219,7 @@
 - `PACK-002`
 - `PACK-003`
 - `RELY-004`
+- `PACK-005`
 
 실행 명령:
 

@@ -17,6 +17,63 @@ export interface InvokeOptions {
   recoveryTimeoutMs?: number;
 }
 
+export interface ChunkUploadOptions {
+  transferId?: string;
+  fieldPath: string;
+  contentType: string;
+  data: string;
+  chunkBytes?: number;
+  parallel?: boolean;
+}
+
+export interface SessionMonitorEvent {
+  type:
+    | "connect.started"
+    | "connect.succeeded"
+    | "connect.failed"
+    | "handshake.started"
+    | "handshake.succeeded"
+    | "handshake.failed"
+    | "connection.closed"
+    | "request.started"
+    | "request.succeeded"
+    | "request.failed"
+    | "request.retrying"
+    | "heartbeat.sent"
+    | "heartbeat.timeout"
+    | "message.duplicate_ignored"
+    | "chunk.upload.started"
+    | "chunk.upload.progress"
+    | "chunk.upload.completed"
+    | "chunk.upload.failed";
+  at: number;
+  connectionId?: string;
+  sessionId?: string;
+  requestId?: string;
+  action?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface SessionMetric {
+  name:
+    | "connect.latency_ms"
+    | "handshake.latency_ms"
+    | "request.duration_ms"
+    | "request.retry_count"
+    | "heartbeat.timeout_count"
+    | "duplicate_message_count"
+    | "chunk.upload.duration_ms"
+    | "chunk.upload.chunk_count"
+    | "chunk.upload.bytes";
+  value: number;
+  at: number;
+  connectionId?: string;
+  sessionId?: string;
+  requestId?: string;
+  action?: string;
+  tags?: Record<string, string>;
+}
+
 export interface SessionLayerOptions {
   url: string;
   authToken: string;
@@ -31,6 +88,8 @@ export interface SessionLayerOptions {
   reconnect?: boolean;
   sessionStore?: SessionReferenceStore;
   webSocketFactory?: (url: string) => WebSocketLike;
+  onEvent?: (event: SessionMonitorEvent) => void;
+  onMetric?: (metric: SessionMetric) => void;
 }
 
 export interface WebSocketLike {

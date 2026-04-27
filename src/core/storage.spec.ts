@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { SessionStorageSupport, StorageNotFoundError } from "./storage.js";
+import { ProfileStorageSupport, SessionStorageSupport, StorageNotFoundError } from "./storage.js";
 
 test("session storage support saves and reads a session record", async () => {
   const storage = new SessionStorageSupport();
@@ -41,4 +41,25 @@ test("session storage support normalizes partial bodies into models", () => {
   assert.equal(model.userId, "user-1");
   assert.deepEqual(model.subscriptions, ["a", "b"]);
   assert.ok(typeof model.id === "string");
+});
+
+test("profile storage support preserves thumbnail inline data", async () => {
+  const storage = new ProfileStorageSupport();
+  const saved = await storage.set("profile-1", {
+    id: "profile-1",
+    type: "profile",
+    displayName: "alice",
+    updatedAt: 100,
+    thumbnail: {
+      contentType: "image/png",
+      data: "base64-data",
+      byteLength: 11,
+      checksum: "checksum",
+      receivedFiles: ["/tmp/example.part"]
+    }
+  });
+
+  assert.equal(saved.thumbnail?.contentType, "image/png");
+  assert.equal(saved.thumbnail?.data, "base64-data");
+  assert.deepEqual(saved.thumbnail?.receivedFiles, ["/tmp/example.part"]);
 });

@@ -117,7 +117,7 @@ test("mock server auto-chunks oversized text responses using the configured pack
 
       const reconstructed = chunks
         .sort((left, right) => Number(left.payload.chunkIndex) - Number(right.payload.chunkIndex))
-        .map((event) => String(event.payload.data ?? ""))
+        .map((event) => String(event.payload.chunkData ?? event.payload.data ?? ""))
         .join("");
 
       assert.equal(reconstructed, largeText);

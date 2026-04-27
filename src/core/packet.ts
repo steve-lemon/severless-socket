@@ -11,7 +11,9 @@ const CHUNKABLE_PATHS = [
   ["data", "text"],
   ["echoed", "text"],
   ["data", "content"],
-  ["echoed", "content"]
+  ["echoed", "content"],
+  ["data", "thumbnail", "data"],
+  ["echoed", "thumbnail", "data"]
 ] as const;
 
 export function rawToText(raw: string | Buffer | Uint8Array | ArrayBuffer | Buffer[]): string {
@@ -107,7 +109,7 @@ export function packetizeEnvelope(
       payload: {
         ...cloneWithReplacedPath(payload, path, chunk),
         chunkIndex: index,
-        data: chunk
+        chunkData: chunk
       },
       meta: {
         ...envelope.meta,

@@ -7,6 +7,7 @@ export interface BusinessRequestContext {
   session: SessionState;
   action: string;
   payload: Record<string, unknown>;
+  resolveTransfer: (transferId: string) => Promise<ResolvedTransfer>;
 }
 
 export interface BusinessHook {
@@ -18,6 +19,15 @@ export interface BusinessHook {
 export interface BusinessRequestResult {
   data: unknown;
   hooks?: BusinessHook[];
+}
+
+export interface ResolvedTransfer {
+  payload: string;
+  totalSize: number;
+  checksum: string;
+  filePaths: string[];
+  fieldPath?: string;
+  contentType?: string;
 }
 
 export interface BusinessHandler {
@@ -42,9 +52,10 @@ export class ProfileBusinessHandler implements BusinessHandler {
 
     const current = await this.ensureProfile(profileId);
     const updates = isRecord(context.payload.updates) ? context.payload.updates : {};
+    const hydratedUpdates = await this.hydrateProfileThumbnail(updates, context);
     const next = await this.storage.set(profileId, {
       ...current,
-      ...updates,
+      ...hydratedUpdates,
       id: profileId,
       type: "profile",
       updatedAt: nowMs()
@@ -75,6 +86,37 @@ export class ProfileBusinessHandler implements BusinessHandler {
         updatedAt: now
       });
     }
+  }
+
+  private async hydrateProfileThumbnail(
+    updates: Record<string, unknown>,
+    context: BusinessRequestContext
+  ): Promise<Record<string, unknown>> {
+    const thumbnail = isRecord(updates.thumbnail) ? { ...updates.thumbnail } : undefined;
+    if (!thumbnail) {
+      return updates;
+    }
+
+    const transferId = typeof thumbnail.transferId === "string" ? thumbnail.transferId : undefined;
+    if (!transferId) {
+      return updates;
+    }
+
+    const resolved = await context.resolveTransfer(transferId);
+    const { transferId: _transferId, ...thumbnailWithoutTransfer } = thumbnail;
+    const nextThumbnail = {
+      ...thumbnailWithoutTransfer,
+      contentType:
+        typeof thumbnail.contentType === "string" ? thumbnail.contentType : resolved.contentType ?? "application/octet-stream",
+      data: resolved.payload,
+      byteLength: resolved.totalSize,
+      checksum: resolved.checksum,
+      receivedFiles: resolved.filePaths
+    };
+    return {
+      ...updates,
+      thumbnail: nextThumbnail
+    };
   }
 }
 

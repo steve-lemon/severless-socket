@@ -39,6 +39,8 @@ export interface TransferChunk {
   totalSize: number;
   data: string;
   checksum?: string;
+  fieldPath?: string;
+  contentType?: string;
 }
 
 export interface TransferState {
@@ -49,6 +51,9 @@ export interface TransferState {
   totalSize: number;
   receivedChunks: Map<number, string>;
   createdAt: number;
+  fieldPath?: string;
+  contentType?: string;
+  filePaths?: string[];
 }
 
 export interface ServerConfig {

@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { StaticTokenAuthenticator } from "./auth.js";
 import { ProfileBusinessHandler, type BusinessHandler, type BusinessHook } from "./business.js";
@@ -204,34 +207,106 @@ export class ChannelHub {
 
 export class TransferStore {
   private readonly transfers = new Map<string, TransferState>();
+  private tempRootPromise?: Promise<string>;
 
-  acceptChunk(sessionId: string, type: string, chunk: TransferChunk): { state: TransferState; completed: boolean } {
-    const existing = this.transfers.get(chunk.transferId);
-    const state =
-      existing ??
-      {
+  async acceptChunk(sessionId: string, type: string, chunk: TransferChunk): Promise<{ state: TransferState; completed: boolean }> {
+    let state = this.transfers.get(chunk.transferId);
+    if (!state) {
+      state = {
         transferId: chunk.transferId,
         sessionId,
         type,
         totalChunks: chunk.totalChunks,
         totalSize: chunk.totalSize,
         receivedChunks: new Map<number, string>(),
-        createdAt: nowMs()
+        createdAt: nowMs(),
+        fieldPath: chunk.fieldPath,
+        contentType: chunk.contentType,
+        filePaths: []
       };
-
+      this.transfers.set(chunk.transferId, state);
+    }
+    const filePath = await this.writeChunkToTempFile(chunk);
     state.receivedChunks.set(chunk.chunkIndex, chunk.data);
-    this.transfers.set(chunk.transferId, state);
+    state.filePaths = state.filePaths ?? [];
+    state.filePaths[chunk.chunkIndex] = filePath;
     return { state, completed: state.receivedChunks.size === state.totalChunks };
   }
 
-  consumeCompleted(transferId: string): { payload: string; state: TransferState } | undefined {
+  async consumeCompleted(
+    transferId: string
+  ): Promise<{ payload: string; state: TransferState; checksum: string; filePaths: string[] } | undefined> {
     const state = this.transfers.get(transferId);
     if (!state || state.receivedChunks.size !== state.totalChunks) {
       return undefined;
     }
-    const ordered = Array.from({ length: state.totalChunks }, (_, index) => state.receivedChunks.get(index) ?? "");
+    const ordered = await Promise.all(
+      Array.from({ length: state.totalChunks }, async (_, index) => {
+        const filePath = state.filePaths?.[index];
+        if (filePath) {
+          return readFile(filePath, "utf8");
+        }
+        return state.receivedChunks.get(index) ?? "";
+      })
+    );
+    const payload = ordered.join("");
+    const filePaths = [...(state.filePaths ?? [])];
+    const checksum = sha256(payload);
     this.transfers.delete(transferId);
-    return { payload: ordered.join(""), state };
+    await this.cleanupTransferFiles(filePaths);
+    return { payload, state, checksum, filePaths };
+  }
+
+  async peekCompleted(
+    transferId: string
+  ): Promise<{ payload: string; state: TransferState; checksum: string; filePaths: string[] } | undefined> {
+    const state = this.transfers.get(transferId);
+    if (!state) {
+      return undefined;
+    }
+    if (state.receivedChunks.size !== state.totalChunks) {
+      return undefined;
+    }
+    const ordered = await Promise.all(
+      Array.from({ length: state.totalChunks }, async (_, index) => {
+        const filePath = state.filePaths?.[index];
+        if (filePath) {
+          return readFile(filePath, "utf8");
+        }
+        return state.receivedChunks.get(index) ?? "";
+      })
+    );
+    const payload = ordered.join("");
+    return {
+      payload,
+      state,
+      checksum: sha256(payload),
+      filePaths: [...(state.filePaths ?? [])]
+    };
+  }
+
+  private async getTempRoot(): Promise<string> {
+    if (!this.tempRootPromise) {
+      this.tempRootPromise = mkdtemp(join(tmpdir(), "serverless-socket-transfer-"));
+    }
+    return this.tempRootPromise;
+  }
+
+  private async writeChunkToTempFile(chunk: TransferChunk): Promise<string> {
+    const root = await this.getTempRoot();
+    const directory = join(root, chunk.transferId);
+    await mkdir(directory, { recursive: true });
+    const filePath = join(directory, `chunk-${chunk.chunkIndex}.part`);
+    await writeFile(filePath, chunk.data, "utf8");
+    return filePath;
+  }
+
+  private async cleanupTransferFiles(filePaths: string[]): Promise<void> {
+    if (filePaths.length === 0) {
+      return;
+    }
+    const directory = join(filePaths[0] ?? "", "..");
+    await rm(directory, { recursive: true, force: true });
   }
 }
 
@@ -572,6 +647,7 @@ export class ServerRuntime {
     if (!session) {
       return;
     }
+    const correlationId = envelope.requestId ?? messageId;
     const payload = asRecord(envelope.payload);
     const channel = asOptionalString(payload.channel) ?? envelope.channel;
     if (!channel) {
@@ -608,6 +684,7 @@ export class ServerRuntime {
     if (!session) {
       return;
     }
+    const correlationId = envelope.requestId ?? messageId;
     const payload = asRecord(envelope.payload);
     const channel = asOptionalString(payload.channel) ?? envelope.channel;
     if (!channel) {
@@ -644,6 +721,7 @@ export class ServerRuntime {
     if (!session) {
       return;
     }
+    const correlationId = envelope.requestId ?? messageId;
     const payload = asRecord(envelope.payload);
     const channel = envelope.channel ?? asOptionalString(payload.channel);
     if (!channel) {
@@ -714,30 +792,62 @@ export class ServerRuntime {
     }
     const businessHandler = this.businessHandlers.find((handler) => handler.canHandle(action));
     if (businessHandler) {
-      const result = await businessHandler.handle({
-        session,
-        action,
-        payload
-      });
-      this.send(connection, {
-        type: "response",
-        sessionId: session.sessionId,
-        requestId: correlationId,
-        messageId: `res-${randomUUID()}`,
-        timestamp: nowMs(),
-        payload: {
+      try {
+        const result = await businessHandler.handle({
+          session,
           action,
-          mode,
-          serverTime: nowMs(),
-          contextIsStateless: true,
-          data: result.data
-        }
-      }, traceId);
+          payload,
+          resolveTransfer: async (transferId) => {
+            const completed = await this.transferStore.peekCompleted(transferId);
+            if (!completed) {
+              throw new SocketError("TRANSFER_NOT_FOUND", {
+                functionName: "handleRequest",
+                message: `No completed transfer found for ${transferId}`
+              });
+            }
+            return {
+              payload: completed.payload,
+              totalSize: completed.state.totalSize,
+              checksum: completed.checksum,
+              filePaths: completed.filePaths,
+              fieldPath: completed.state.fieldPath,
+              contentType: completed.state.contentType
+            };
+          }
+        });
+        this.send(connection, {
+          type: "response",
+          sessionId: session.sessionId,
+          requestId: correlationId,
+          messageId: `res-${randomUUID()}`,
+          timestamp: nowMs(),
+          payload: {
+            action,
+            mode,
+            serverTime: nowMs(),
+            contextIsStateless: true,
+            data: result.data
+          }
+        }, traceId);
 
-      for (const hook of result.hooks ?? []) {
-        this.broadcastHookToSession(session.sessionId, hook, traceId);
+        for (const hook of result.hooks ?? []) {
+          this.broadcastHookToSession(session.sessionId, hook, traceId);
+        }
+        return;
+      } catch (error) {
+        this.sendError(
+          connection,
+          correlationId,
+          error instanceof SocketError
+            ? error
+            : new SocketError("INTERNAL_RUNTIME_ERROR", {
+                functionName: "handleRequest",
+                message: "Business handler failed unexpectedly.",
+                cause: error
+              })
+        );
+        return;
       }
-      return;
     }
 
     this.send(connection, {
@@ -766,6 +876,7 @@ export class ServerRuntime {
     if (!session) {
       return;
     }
+    const correlationId = envelope.requestId ?? messageId;
     const payload = asRecord(envelope.payload);
     const transferId = asOptionalString(payload.transferId);
     const chunkIndex = asNumber(payload.chunkIndex);
@@ -782,18 +893,20 @@ export class ServerRuntime {
       );
       return;
     }
-    const result = this.transferStore.acceptChunk(session.sessionId, envelope.type, {
+    const result = await this.transferStore.acceptChunk(session.sessionId, envelope.type, {
       transferId,
       chunkIndex,
       totalChunks,
       totalSize,
       data,
-      checksum: sha256(data)
+      checksum: sha256(data),
+      fieldPath: asOptionalString(payload.fieldPath),
+      contentType: asOptionalString(payload.contentType)
     });
     this.send(connection, {
       type: "chunk.ack",
       sessionId: session.sessionId,
-      requestId: messageId,
+      requestId: correlationId,
       messageId: `chunk-ack-${randomUUID()}`,
       timestamp: nowMs(),
       payload: {
@@ -808,21 +921,22 @@ export class ServerRuntime {
     if (!result.completed) {
       return;
     }
-    const completed = this.transferStore.consumeCompleted(transferId);
+    const completed = await this.transferStore.peekCompleted(transferId);
     if (!completed) {
       return;
     }
     this.send(connection, {
       type: "chunk.complete",
       sessionId: session.sessionId,
-      requestId: messageId,
+      requestId: correlationId,
       messageId: `chunk-complete-${randomUUID()}`,
       timestamp: nowMs(),
       payload: {
         transferId,
         totalChunks,
         totalSize,
-        checksum: sha256(completed.payload),
+        checksum: completed.checksum,
+        receivedFiles: completed.filePaths,
         preview: completed.payload.slice(0, 120)
       }
     }, traceId);

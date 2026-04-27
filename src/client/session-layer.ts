@@ -3,8 +3,11 @@ import { nowMs, syncServerTime } from "../core/time.js";
 import type { Envelope } from "../core/types.js";
 import { createDefaultWebSocketFactory, createRequestId, decodeSocketData } from "./runtime.js";
 import type {
+  ChunkUploadOptions,
   HookEvent,
   InvokeOptions,
+  SessionMetric,
+  SessionMonitorEvent,
   SessionLayerOptions,
   SessionReferenceStore,
   SessionSnapshot,
@@ -30,6 +33,7 @@ class MemorySessionReferenceStore implements SessionReferenceStore {
 interface PendingRequest {
   readonly requestId: string;
   readonly action: string;
+  readonly startedAt: number;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
@@ -40,6 +44,21 @@ interface PendingHandshake {
   reject: (error: Error) => void;
 }
 
+interface PendingAck {
+  resolve: (payload: Record<string, unknown>) => void;
+  reject: (error: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
+interface PendingChunkedResponse {
+  requestId?: string;
+  fieldPath: string;
+  originalType: string;
+  chunks: Map<number, string>;
+  totalChunks: number;
+  basePayload?: Record<string, unknown>;
+}
+
 const DEFAULT_CONNECT_TIMEOUT_MS = 5_000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 5_000;
@@ -47,6 +66,8 @@ const DEFAULT_RECOVERY_TIMEOUT_MS = 10_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 90_000;
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RECENT_MESSAGE_IDS = 1_000;
+const DEFAULT_EVENT_LISTENER = () => {};
+const DEFAULT_METRIC_LISTENER = () => {};
 
 export class SessionClientLayer {
   private readonly connectTimeoutMs: number;
@@ -58,8 +79,12 @@ export class SessionClientLayer {
   private readonly maxRecentMessageIds: number;
   private readonly sessionStore: SessionReferenceStore;
   private readonly webSocketFactory: (url: string) => WebSocketLike;
+  private readonly onEventCallback: (event: SessionMonitorEvent) => void;
+  private readonly onMetricCallback: (metric: SessionMetric) => void;
   private readonly hookListeners = new Set<(hook: HookEvent) => void>();
   private readonly pendingRequests = new Map<string, PendingRequest>();
+  private readonly pendingAcks = new Map<string, PendingAck>();
+  private readonly pendingChunkedResponses = new Map<string, PendingChunkedResponse>();
   private readonly reconnectEnabled: boolean;
   private readonly recentMessageIds = new Set<string>();
   private readonly recentMessageOrder: string[] = [];
@@ -73,6 +98,11 @@ export class SessionClientLayer {
   private handshakeTimeout?: ReturnType<typeof setTimeout>;
   private heartbeatInterval?: ReturnType<typeof setInterval>;
   private pongTimeout?: ReturnType<typeof setTimeout>;
+  private connectStartedAt?: number;
+  private handshakeStartedAt?: number;
+  private duplicateMessageCount = 0;
+  private heartbeatTimeoutCount = 0;
+  private requestRetryCount = 0;
 
   constructor(private readonly options: SessionLayerOptions) {
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
@@ -85,6 +115,8 @@ export class SessionClientLayer {
     this.sessionStore = options.sessionStore ?? new MemorySessionReferenceStore();
     this.reconnectEnabled = options.reconnect ?? true;
     this.webSocketFactory = options.webSocketFactory ?? createDefaultWebSocketFactory();
+    this.onEventCallback = options.onEvent ?? DEFAULT_EVENT_LISTENER;
+    this.onMetricCallback = options.onMetric ?? DEFAULT_METRIC_LISTENER;
   }
 
   async connect(): Promise<void> {
@@ -93,10 +125,12 @@ export class SessionClientLayer {
     }
 
     this.intentionalClose = false;
+    this.connectStartedAt = nowMs();
     this.snapshot = {
       ...this.snapshot,
       reconnecting: false
     };
+    this.emitEvent("connect.started");
 
     this.connectPromise = new Promise<void>((resolve, reject) => {
       const socket = this.webSocketFactory(this.options.url);
@@ -106,6 +140,8 @@ export class SessionClientLayer {
 
       socket.onopen = async () => {
         this.clearConnectTimeout();
+        this.handshakeStartedAt = nowMs();
+        this.emitEvent("handshake.started");
         this.armHandshakeTimeout(socket, reject);
         try {
           const existingSessionId = await this.sessionStore.getSessionId();
@@ -132,6 +168,9 @@ export class SessionClientLayer {
           socket.send(JSON.stringify(envelope));
         } catch (error) {
           this.clearHandshakeTimeout();
+          this.emitEvent("connect.failed", {
+            details: { phase: "prepare", error: toError(error).message }
+          });
           reject(
             SocketError.wrap(error, "HANDSHAKE_PREPARE_FAILED", {
               functionName: "connect"
@@ -151,6 +190,9 @@ export class SessionClientLayer {
 
       socket.onerror = (event) => {
         this.clearConnectTimeout();
+        this.emitEvent("connect.failed", {
+          details: { phase: "socket", error: toError(event).message }
+        });
         reject(
           SocketError.wrap(event, "WEBSOCKET_ERROR", {
             functionName: "connect"
@@ -178,6 +220,11 @@ export class SessionClientLayer {
       reconnecting: false
     };
     this.rejectPendingRequests(
+      new SocketError("CLIENT_DISCONNECTED", {
+        functionName: "disconnect"
+      })
+    );
+    this.rejectPendingAcks(
       new SocketError("CLIENT_DISCONNECTED", {
         functionName: "disconnect"
       })
@@ -218,6 +265,90 @@ export class SessionClientLayer {
     return { ...this.snapshot };
   }
 
+  async uploadChunkedData(options: ChunkUploadOptions): Promise<{
+    transferId: string;
+    totalChunks: number;
+    totalSize: number;
+  }> {
+    await this.connect();
+    const socket = this.socket;
+    if (!socket || !this.snapshot.sessionId) {
+      throw new SocketError("SOCKET_NOT_CONNECTED", {
+        functionName: "uploadChunkedData"
+      });
+    }
+
+    const transferId = options.transferId ?? createRequestId();
+    const chunkBytes = Math.max(256, options.chunkBytes ?? 1024);
+    const chunks = splitTextByBytes(options.data, chunkBytes);
+    const totalSize = getUtf8ByteLength(options.data);
+    const uploadStartedAt = nowMs();
+    let uploadedChunks = 0;
+    this.emitEvent("chunk.upload.started", {
+      details: { transferId, totalChunks: chunks.length, totalSize, parallel: options.parallel ?? true }
+    });
+    this.emitMetric("chunk.upload.chunk_count", chunks.length, {
+      tags: { fieldPath: options.fieldPath }
+    });
+    this.emitMetric("chunk.upload.bytes", totalSize, {
+      tags: { fieldPath: options.fieldPath }
+    });
+
+    const uploadChunk = async (chunk: string, chunkIndex: number): Promise<void> => {
+      const requestId = createRequestId();
+      const envelope: Envelope = {
+        type: "chunk.send",
+        sessionId: this.snapshot.sessionId,
+        messageId: createRequestId(),
+        requestId,
+        timestamp: nowMs(),
+        payload: {
+          transferId,
+          chunkIndex,
+          totalChunks: chunks.length,
+          totalSize,
+          fieldPath: options.fieldPath,
+          contentType: options.contentType,
+          data: chunk
+        }
+      };
+      await this.sendAckEnvelope(requestId, envelope);
+      uploadedChunks += 1;
+      this.emitEvent("chunk.upload.progress", {
+        requestId,
+        details: { transferId, chunkIndex, uploadedChunks, totalChunks: chunks.length }
+      });
+    };
+
+    try {
+      if (options.parallel ?? true) {
+        await Promise.all(chunks.map((chunk, chunkIndex) => uploadChunk(chunk, chunkIndex)));
+      } else {
+        for (const [chunkIndex, chunk] of chunks.entries()) {
+          await uploadChunk(chunk, chunkIndex);
+        }
+      }
+    } catch (error) {
+      this.emitEvent("chunk.upload.failed", {
+        details: { transferId, uploadedChunks, totalChunks: chunks.length, error: toError(error).message }
+      });
+      throw error;
+    }
+
+    this.emitEvent("chunk.upload.completed", {
+      details: { transferId, totalChunks: chunks.length, totalSize }
+    });
+    this.emitMetric("chunk.upload.duration_ms", nowMs() - uploadStartedAt, {
+      tags: { fieldPath: options.fieldPath }
+    });
+
+    return {
+      transferId,
+      totalChunks: chunks.length,
+      totalSize
+    };
+  }
+
   private async handleMessage(raw: string | ArrayBuffer | Uint8Array): Promise<void> {
     this.markInboundActivity();
 
@@ -242,6 +373,10 @@ export class SessionClientLayer {
         connectionId: typeof envelope.payload.connectionId === "string" ? envelope.payload.connectionId : undefined,
         lastActivityAt: nowMs()
       };
+      if (this.connectStartedAt !== undefined) {
+        this.emitMetric("connect.latency_ms", nowMs() - this.connectStartedAt);
+      }
+      this.emitEvent("connect.succeeded");
       return;
     }
 
@@ -259,6 +394,10 @@ export class SessionClientLayer {
       };
       this.clearHandshakeTimeout();
       this.startHeartbeat();
+      if (this.handshakeStartedAt !== undefined) {
+        this.emitMetric("handshake.latency_ms", nowMs() - this.handshakeStartedAt);
+      }
+      this.emitEvent("handshake.succeeded");
       if (this.pendingHandshake) {
         this.pendingHandshake.resolve();
         this.pendingHandshake = undefined;
@@ -270,6 +409,9 @@ export class SessionClientLayer {
       await this.sessionStore.clearSessionId();
       this.clearHandshakeTimeout();
       if (this.pendingHandshake) {
+        this.emitEvent("handshake.failed", {
+          details: { phase: "resume_rejected" }
+        });
         this.pendingHandshake.reject(
           new SocketError("SESSION_EXPIRED", {
             functionName: "handleMessage",
@@ -291,12 +433,47 @@ export class SessionClientLayer {
       if (pending) {
         clearTimeout(pending.timeout);
         this.pendingRequests.delete(envelope.requestId);
+        this.emitMetric("request.duration_ms", nowMs() - pending.startedAt, {
+          requestId: envelope.requestId,
+          action: pending.action
+        });
+        this.emitEvent("request.succeeded", {
+          requestId: envelope.requestId,
+          action: pending.action
+        });
         pending.resolve(envelope.payload.data);
       }
       return;
     }
 
+    if (envelope.type === "response.chunk") {
+      this.acceptChunkedResponse(envelope);
+      return;
+    }
+
+    if (envelope.type === "response.complete") {
+      this.completeChunkedResponse(envelope);
+      return;
+    }
+
+    if (envelope.type === "chunk.ack" && envelope.requestId) {
+      const pendingAck = this.pendingAcks.get(envelope.requestId);
+      if (pendingAck) {
+        clearTimeout(pendingAck.timeout);
+        this.pendingAcks.delete(envelope.requestId);
+        pendingAck.resolve(envelope.payload);
+      }
+      return;
+    }
+
     if (envelope.type === "error" && envelope.requestId) {
+      const pendingAck = this.pendingAcks.get(envelope.requestId);
+      if (pendingAck) {
+        clearTimeout(pendingAck.timeout);
+        this.pendingAcks.delete(envelope.requestId);
+        pendingAck.reject(SocketError.fromPayload(envelope.payload, "handleMessage"));
+        return;
+      }
       const pending = this.pendingRequests.get(envelope.requestId);
       if (pending) {
         clearTimeout(pending.timeout);
@@ -310,11 +487,15 @@ export class SessionClientLayer {
       await this.sessionStore.clearSessionId();
       const error = SocketError.fromPayload(envelope.payload, "handleMessage");
       this.clearHandshakeTimeout();
+      this.emitEvent("handshake.failed", {
+        details: { phase: "auth", error: error.message }
+      });
       if (this.pendingHandshake) {
         this.pendingHandshake.reject(error);
         this.pendingHandshake = undefined;
       }
       this.rejectPendingRequests(error);
+      this.rejectPendingAcks(error);
       return;
     }
 
@@ -335,6 +516,9 @@ export class SessionClientLayer {
       reconnecting: shouldReconnect
     };
     if (this.pendingHandshake) {
+      this.emitEvent("handshake.failed", {
+        details: { phase: "close", reason: "Connection closed before session handshake completed." }
+      });
       this.pendingHandshake.reject(
         new SocketError("CONNECTION_CLOSED", {
           functionName: "connect",
@@ -349,8 +533,17 @@ export class SessionClientLayer {
         message: "Connection closed while requests were in flight."
       })
     );
+    this.rejectPendingAcks(
+      new SocketError("CONNECTION_CLOSED", {
+        functionName: "handleSocketClosed",
+        message: "Connection closed while chunk acknowledgements were in flight."
+      })
+    );
     this.connectPromise = undefined;
     this.socket = undefined;
+    this.emitEvent("connection.closed", {
+      details: { reconnecting: shouldReconnect }
+    });
     if (shouldReconnect) {
       void this.connect();
     }
@@ -364,6 +557,9 @@ export class SessionClientLayer {
       }
       const error = new SocketError("CONNECTION_TIMEOUT", {
         functionName: "connect"
+      });
+      this.emitEvent("connect.failed", {
+        details: { phase: "timeout", error: error.message }
       });
       this.pendingHandshake = undefined;
       reject(error);
@@ -380,6 +576,9 @@ export class SessionClientLayer {
       }
       const error = new SocketError("HANDSHAKE_TIMEOUT", {
         functionName: "connect"
+      });
+      this.emitEvent("handshake.failed", {
+        details: { phase: "timeout", error: error.message }
       });
       this.pendingHandshake = undefined;
       reject(error);
@@ -403,6 +602,7 @@ export class SessionClientLayer {
         payload: {}
       };
       socket.send(JSON.stringify(ping));
+      this.emitEvent("heartbeat.sent");
       this.armPongTimeout(socket);
     }, this.heartbeatIntervalMs);
   }
@@ -426,6 +626,9 @@ export class SessionClientLayer {
           functionName: "startHeartbeat"
         })
       );
+      this.heartbeatTimeoutCount += 1;
+      this.emitMetric("heartbeat.timeout_count", this.heartbeatTimeoutCount);
+      this.emitEvent("heartbeat.timeout");
       socket.close(4010, "pong_timeout");
     }, this.heartbeatTimeoutMs);
   }
@@ -470,6 +673,14 @@ export class SessionClientLayer {
       return false;
     }
     if (this.recentMessageIds.has(envelope.messageId)) {
+      this.duplicateMessageCount += 1;
+      this.emitMetric("duplicate_message_count", this.duplicateMessageCount, {
+        requestId: envelope.requestId
+      });
+      this.emitEvent("message.duplicate_ignored", {
+        requestId: envelope.requestId,
+        details: { messageId: envelope.messageId, type: envelope.type }
+      });
       return true;
     }
     this.recentMessageIds.add(envelope.messageId);
@@ -489,6 +700,14 @@ export class SessionClientLayer {
       pending.reject(error);
     }
     this.pendingRequests.clear();
+  }
+
+  private rejectPendingAcks(error: Error): void {
+    for (const pendingAck of this.pendingAcks.values()) {
+      clearTimeout(pendingAck.timeout);
+      pendingAck.reject(error);
+    }
+    this.pendingAcks.clear();
   }
 
   private async invokeOnce<TResponse>(action: string, payload: Record<string, unknown>): Promise<TResponse> {
@@ -528,16 +747,26 @@ export class SessionClientLayer {
       this.pendingRequests.set(requestId, {
         requestId,
         action,
+        startedAt: nowMs(),
         resolve: (value) => resolve(value as TResponse),
         reject,
         timeout
       });
 
+      this.emitEvent("request.started", {
+        requestId,
+        action
+      });
       socket.send(JSON.stringify(envelope));
     });
   }
 
   private prepareRecoveryReconnect(error: Error): void {
+    this.requestRetryCount += 1;
+    this.emitMetric("request.retry_count", this.requestRetryCount);
+    this.emitEvent("request.retrying", {
+      details: { error: error.message }
+    });
     this.connectPromise = undefined;
     if (this.socket && this.socket.readyState === 1) {
       this.socket.close(4011, getRecoveryCloseReason(error));
@@ -552,6 +781,113 @@ export class SessionClientLayer {
       });
     }
     return error;
+  }
+
+  private async sendAckEnvelope(requestId: string, envelope: Envelope): Promise<Record<string, unknown>> {
+    const socket = this.socket;
+    if (!socket) {
+      throw new SocketError("SOCKET_NOT_CONNECTED", {
+        functionName: "sendAckEnvelope"
+      });
+    }
+
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pendingAcks.delete(requestId);
+        reject(
+          new SocketError("REQUEST_TIMEOUT", {
+            functionName: "sendAckEnvelope",
+            message: `Chunk acknowledgement timed out: ${requestId}`
+          })
+        );
+      }, this.requestTimeoutMs);
+
+      this.pendingAcks.set(requestId, {
+        resolve,
+        reject,
+        timeout
+      });
+      socket.send(JSON.stringify(envelope));
+    });
+  }
+
+  private acceptChunkedResponse(envelope: Envelope<Record<string, unknown>>): void {
+    const meta = isRecord(envelope.meta) ? envelope.meta : {};
+    const transferId = typeof meta.transferId === "string" ? meta.transferId : undefined;
+    const fieldPath = typeof meta.fieldPath === "string" ? meta.fieldPath : undefined;
+    const originalType = typeof meta.originalType === "string" ? meta.originalType : undefined;
+    const chunkIndex = typeof envelope.payload.chunkIndex === "number" ? envelope.payload.chunkIndex : undefined;
+    const totalChunks = typeof meta.totalChunks === "number" ? meta.totalChunks : undefined;
+    const chunkData =
+      typeof envelope.payload.chunkData === "string" ? envelope.payload.chunkData : getStringAtPath(envelope.payload, fieldPath);
+    if (!transferId || !fieldPath || !originalType || chunkIndex === undefined || totalChunks === undefined || chunkData === undefined) {
+      return;
+    }
+
+    const existing = this.pendingChunkedResponses.get(transferId) ?? {
+      requestId: envelope.requestId,
+      fieldPath,
+      originalType,
+      chunks: new Map<number, string>(),
+      totalChunks,
+      basePayload: structuredClone(envelope.payload)
+    };
+
+    existing.chunks.set(chunkIndex, chunkData);
+    existing.requestId = envelope.requestId ?? existing.requestId;
+    this.pendingChunkedResponses.set(transferId, existing);
+  }
+
+  private completeChunkedResponse(envelope: Envelope<Record<string, unknown>>): void {
+    const meta = isRecord(envelope.meta) ? envelope.meta : {};
+    const transferId = typeof meta.transferId === "string" ? meta.transferId : undefined;
+    if (!transferId) {
+      return;
+    }
+
+    const pendingChunked = this.pendingChunkedResponses.get(transferId);
+    if (!pendingChunked || pendingChunked.originalType !== "response" || !pendingChunked.basePayload || !pendingChunked.requestId) {
+      return;
+    }
+
+    const reconstructed = Array.from({ length: pendingChunked.totalChunks }, (_, index) => pendingChunked.chunks.get(index) ?? "").join("");
+    const fullPayload = structuredClone(pendingChunked.basePayload);
+    setStringAtPath(fullPayload, pendingChunked.fieldPath, reconstructed);
+    const pending = this.pendingRequests.get(pendingChunked.requestId);
+    if (pending) {
+      clearTimeout(pending.timeout);
+      this.pendingRequests.delete(pendingChunked.requestId);
+      pending.resolve(fullPayload.data);
+    }
+    this.pendingChunkedResponses.delete(transferId);
+  }
+
+  private emitEvent(
+    type: SessionMonitorEvent["type"],
+    fields: Omit<SessionMonitorEvent, "type" | "at" | "connectionId" | "sessionId"> = {}
+  ): void {
+    this.onEventCallback({
+      type,
+      at: nowMs(),
+      connectionId: this.snapshot.connectionId,
+      sessionId: this.snapshot.sessionId,
+      ...fields
+    });
+  }
+
+  private emitMetric(
+    name: SessionMetric["name"],
+    value: number,
+    fields: Omit<SessionMetric, "name" | "value" | "at" | "connectionId" | "sessionId"> = {}
+  ): void {
+    this.onMetricCallback({
+      name,
+      value,
+      at: nowMs(),
+      connectionId: this.snapshot.connectionId,
+      sessionId: this.snapshot.sessionId,
+      ...fields
+    });
   }
 }
 
@@ -596,4 +932,63 @@ function toError(error: unknown): Error {
     message: "Unknown runtime failure received while invoking request.",
     details: { error }
   });
+}
+
+function getUtf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
+function splitTextByBytes(value: string, maxBytes: number): string[] {
+  if (getUtf8ByteLength(value) <= maxBytes) {
+    return [value];
+  }
+
+  const chunks: string[] = [];
+  let current = "";
+  for (const char of value) {
+    const candidate = current + char;
+    if (current && getUtf8ByteLength(candidate) > maxBytes) {
+      chunks.push(current);
+      current = char;
+      continue;
+    }
+    current = candidate;
+  }
+  if (current) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function getStringAtPath(record: Record<string, unknown>, fieldPath?: string): string | undefined {
+  if (!fieldPath) {
+    return undefined;
+  }
+  const segments = fieldPath.split(".");
+  let current: unknown = record;
+  for (const segment of segments) {
+    if (!current || typeof current !== "object" || Array.isArray(current)) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return typeof current === "string" ? current : undefined;
+}
+
+function setStringAtPath(record: Record<string, unknown>, fieldPath: string, value: string): void {
+  const segments = fieldPath.split(".");
+  let current: Record<string, unknown> = record;
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    const segment = segments[index];
+    const next = current[segment];
+    if (!next || typeof next !== "object" || Array.isArray(next)) {
+      current[segment] = {};
+    }
+    current = current[segment] as Record<string, unknown>;
+  }
+  current[segments[segments.length - 1]] = value;
 }

@@ -263,6 +263,14 @@
 - 수신 측은 chunk 재조립 가능해야 한다.
 - chunk별 ack 또는 전체 전송 완료 ack 전략을 지원할 수 있어야 한다.
 
+### 6.7.2 업로드 후 finalize 패턴
+
+- 대용량 인라인 필드 예시로 `Profile.thumbnail.data` 같은 값은 request 본문에 직접 싣지 않고 chunk upload 후 finalize 요청으로 처리할 수 있어야 한다.
+- 각 chunk 업로드는 간단한 `ack`만 반환해도 된다.
+- 서버는 업로드 중인 chunk를 임시 파일 또는 동등한 임시 저장소에 보관할 수 있어야 한다.
+- 클라이언트는 모든 chunk ack 이후 finalize 요청을 보내고, 서버는 이전에 수신한 chunk를 조립해 완전한 도메인 객체를 만들어야 한다.
+- finalize 응답은 완성된 도메인 객체와 함께 수신된 임시 파일 메타데이터를 포함할 수 있어야 한다.
+
 ### 6.7.1 chunk 무결성 규칙
 
 - 모든 chunk는 `transferId`로 같은 전송 묶음에 속해야 한다.

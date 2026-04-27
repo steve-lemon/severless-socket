@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Profile } from "../domain/profile.js";
 import { nowMs } from "./time.js";
 
 export interface Model {
@@ -87,13 +88,7 @@ export class SessionStorageSupport extends InMemoryNoSqlStorage<SessionRecord> {
   }
 }
 
-export interface ProfileRecord extends Model {
-  id: string;
-  type: "profile";
-  displayName: string;
-  bio?: string;
-  updatedAt: number;
-}
+export interface ProfileRecord extends Profile {}
 
 export class ProfileStorageSupport extends InMemoryNoSqlStorage<ProfileRecord> {
   bodyToModel(body: Partial<ProfileRecord>, throwable = true): ProfileRecord {
@@ -110,6 +105,7 @@ export class ProfileStorageSupport extends InMemoryNoSqlStorage<ProfileRecord> {
       type: "profile",
       displayName,
       bio: body.bio ?? "",
+      thumbnail: body.thumbnail,
       updatedAt
     };
   }

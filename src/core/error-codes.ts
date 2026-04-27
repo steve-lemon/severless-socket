@@ -15,6 +15,8 @@ export type SocketErrorCode =
   | "SESSION_MISSING_ID"
   | "CHANNEL_REQUIRED"
   | "CHUNK_INVALID_PAYLOAD"
+  | "TRANSFER_NOT_FOUND"
+  | "TRANSFER_INCOMPLETE"
   | "SESSION_REQUIRED"
   | "SESSION_EXPIRED"
   | "PACKET_UNSPLITTABLE"
@@ -140,6 +142,20 @@ export const SOCKET_ERROR_CODE_TABLE: Record<SocketErrorCode, SocketErrorCodeSpe
     retryable: false,
     defaultMessage: "chunk.send payload is incomplete.",
     requiredAction: "Rebuild chunk metadata before retrying."
+  },
+  TRANSFER_NOT_FOUND: {
+    statusCode: 404,
+    nameCode: "TRANSFER_NOT_FOUND",
+    retryable: false,
+    defaultMessage: "Requested chunk transfer was not found.",
+    requiredAction: "Restart the upload and send the finalize request again."
+  },
+  TRANSFER_INCOMPLETE: {
+    statusCode: 409,
+    nameCode: "TRANSFER_INCOMPLETE",
+    retryable: true,
+    defaultMessage: "Chunk transfer is not complete yet.",
+    requiredAction: "Wait for all chunk acknowledgements before finalizing."
   },
   SESSION_REQUIRED: {
     statusCode: 401,

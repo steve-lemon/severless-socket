@@ -29,6 +29,8 @@
 - 표준 `SocketError` 기반 에러 포맷과 래핑
 - 공통 시간 소스 기반 서버 시간 보정 구조
 - 연결 타임아웃, handshake 타임아웃, heartbeat, 중복 messageId 제거를 포함한 신뢰성 연결 레이어
+- `Profile.thumbnail` 대용량 인라인 데이터의 chunk upload + finalize 처리
+- 연결 상태와 지표를 외부에서 수집할 수 있는 monitoring callback
 - 시나리오 카탈로그와 자동 spec
 
 아직 포함되지 않은 것:
@@ -133,6 +135,14 @@ export interface StorageSupportable<T extends Model> {
 - 브라우저 클라이언트는 서버 메시지의 `serverTime`을 받으면 로컬 오프셋을 보정할 수 있습니다.
 - `SocketError`는 [src/core/error-codes.ts](/Users/dujung/Documents/ServerlessSocket/src/core/error-codes.ts)의 코드 테이블을 기준으로 생성됩니다.
 - 표준 에러 메시지 포맷은 항상 `4XX SOME_CODE - message @func()` 형식입니다.
+
+## 모니터링
+
+- `SessionLayerOptions`는 `onEvent(event)`와 `onMetric(metric)` callback을 지원합니다.
+- 주요 이벤트 예시:
+  `connect.started`, `connect.succeeded`, `handshake.started`, `request.retrying`, `heartbeat.timeout`, `chunk.upload.completed`
+- 주요 지표 예시:
+  `connect.latency_ms`, `handshake.latency_ms`, `request.duration_ms`, `request.retry_count`, `duplicate_message_count`, `chunk.upload.duration_ms`
 
 ## 실행
 

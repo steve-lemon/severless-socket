@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { ProfileServiceClient } from "./profile-client.js";
 import { SessionClientLayer } from "./session-layer.js";
-import type { WebSocketLike } from "./types.js";
+import type { SessionMetric, SessionMonitorEvent, WebSocketLike } from "./types.js";
 
 class FakeWebSocket implements WebSocketLike {
   readyState = 0;
@@ -340,6 +340,110 @@ test("retryable getProfile fails when recovery window is exceeded", async () => 
   const error = await getProfilePromise;
   assert.ok(error instanceof Error);
   assert.match(error.message, /^408 REQUEST_TIMEOUT - Request recovery window exceeded: profile\.get @invoke\(\)$/);
+
+  await layer.disconnect();
+});
+
+test("session layer emits monitoring callbacks for connection and request lifecycle", async () => {
+  const socket = new FakeWebSocket();
+  const events: SessionMonitorEvent[] = [];
+  const metrics: SessionMetric[] = [];
+  const layer = new SessionClientLayer({
+    url: "ws://fake",
+    authToken: "token",
+    reconnect: false,
+    onEvent: (event) => events.push(event),
+    onMetric: (metric) => metrics.push(metric),
+    webSocketFactory: () => socket
+  });
+
+  const connectPromise = layer.connect();
+  socket.open();
+  socket.message({
+    type: "server.ready",
+    messageId: "ready-1",
+    payload: { connectionId: "conn-1", serverTime: 1000 }
+  });
+  socket.message({
+    type: "session.created",
+    sessionId: "sess-1",
+    messageId: "sess-created-1",
+    payload: { sessionId: "sess-1", resumed: false, expiresInMs: 1_000, serverTime: 1001 }
+  });
+  await connectPromise;
+
+  const requestPromise = layer.invoke("profile.get", { id: "profile-1" });
+  await waitUntil(() => socket.sent.some((entry) => JSON.parse(entry).type === "request"));
+  const requestEnvelope = JSON.parse(socket.sent.find((entry) => JSON.parse(entry).type === "request") ?? "{}");
+  await delay(0);
+  socket.message({
+    type: "response",
+    sessionId: "sess-1",
+    requestId: requestEnvelope.requestId,
+    messageId: "response-1",
+    payload: {
+      serverTime: 1002,
+      data: { id: "profile-1", type: "profile", displayName: "alice", updatedAt: 1002 }
+    }
+  });
+  await requestPromise;
+
+  assert.ok(events.some((event) => event.type === "connect.started"));
+  assert.ok(events.some((event) => event.type === "connect.succeeded"));
+  assert.ok(events.some((event) => event.type === "handshake.started"));
+  assert.ok(events.some((event) => event.type === "handshake.succeeded"));
+  assert.ok(events.some((event) => event.type === "request.started"));
+  assert.ok(events.some((event) => event.type === "request.succeeded"));
+  assert.ok(metrics.some((metric) => metric.name === "connect.latency_ms"));
+  assert.ok(metrics.some((metric) => metric.name === "handshake.latency_ms"));
+  assert.ok(metrics.some((metric) => metric.name === "request.duration_ms"));
+
+  await layer.disconnect();
+});
+
+test("session layer emits duplicate monitoring metrics when ignoring duplicate messages", async () => {
+  const socket = new FakeWebSocket();
+  const events: SessionMonitorEvent[] = [];
+  const metrics: SessionMetric[] = [];
+  const layer = new SessionClientLayer({
+    url: "ws://fake",
+    authToken: "token",
+    reconnect: false,
+    onEvent: (event) => events.push(event),
+    onMetric: (metric) => metrics.push(metric),
+    webSocketFactory: () => socket
+  });
+
+  const connectPromise = layer.connect();
+  socket.open();
+  socket.message({
+    type: "server.ready",
+    messageId: "ready-1",
+    payload: { connectionId: "conn-1", serverTime: 1000 }
+  });
+  socket.message({
+    type: "session.created",
+    sessionId: "sess-1",
+    messageId: "sess-created-1",
+    payload: { sessionId: "sess-1", resumed: false, expiresInMs: 1_000, serverTime: 1001 }
+  });
+  await connectPromise;
+
+  socket.message({
+    type: "business.hook",
+    sessionId: "sess-1",
+    messageId: "dup-1",
+    payload: { hook: "profile.updated", key: "profile-1", data: { id: "profile-1" } }
+  });
+  socket.message({
+    type: "business.hook",
+    sessionId: "sess-1",
+    messageId: "dup-1",
+    payload: { hook: "profile.updated", key: "profile-1", data: { id: "profile-1" } }
+  });
+
+  assert.ok(events.some((event) => event.type === "message.duplicate_ignored"));
+  assert.ok(metrics.some((metric) => metric.name === "duplicate_message_count" && metric.value >= 1));
 
   await layer.disconnect();
 });
