@@ -22,6 +22,8 @@
 - 연결 유지 책임과 비즈니스 호출 책임을 분리한다.
 - 브라우저와 Node에서 같은 상위 API 경험을 제공한다.
 - mock과 real은 같은 계약과 같은 시나리오 기반 검증으로 비교 가능해야 한다.
+- `client-v1`은 안정적인 연결/세션/비즈니스 호출 기준선으로 유지한다.
+- `client-v2`는 채팅형 동기화 엔진과 UI 친화적 monitor snapshot 실험축으로 분리해 다룬다.
 
 ## 2. 연결과 세션
 
@@ -69,6 +71,7 @@
 - 서버는 authoritative source로서 room별 순번(`serverSeq`)을 관리한다.
 - 서버는 기본적으로 최신 head/tail 정보만 알려주고, 실제 동기화 수행 여부는 클라이언트 책임이다.
 - 클라이언트는 room별 mirror state를 유지해야 한다.
+- `client-v2`는 room snapshot과 monitor snapshot을 동시에 제공할 수 있어야 한다.
 - 최신 항목은 오래된 backlog보다 우선적으로 동기화되어야 한다.
 - 동시에 수행할 sync 개수는 설정 가능해야 한다.
 - active room과 background room은 다른 freshness budget을 가질 수 있어야 한다.
@@ -97,6 +100,7 @@
 - 연결, handshake, request, retry, heartbeat timeout, duplicate 무시, chunk 처리, sync scheduler 주요 포인트에 로그를 남긴다.
 - callback 기반 metric/event 수집이 가능해야 한다.
 - React 같은 UI에서 바로 붙일 수 있도록 snapshot 기반 monitor callback을 지원하는 것이 좋다.
+- monitor callback은 최초 subscribe 시점에 현재 snapshot을 즉시 줄 수 있는 구조가 좋다.
 
 ## 11. 성능 관찰
 
@@ -135,4 +139,3 @@
 - React 연동: [react-chat-sync.md](./react-chat-sync.md)
 - 테스트 시나리오: [test-scenarios.md](./test-scenarios.md)
 - 개선 backlog: [todo.md](./todo.md)
-

@@ -23,6 +23,15 @@ React에서 붙일 때는 보통 아래처럼 나누는 것이 가장 단순하�
 
 ## 2. 주요 클래스
 
+현재 기준에서 `client-v2`는 [src/client](../src/client) facade가 아니라 [src/client-v2](../src/client-v2) 아래에 직접 존재한다.
+
+정리하면:
+
+- `src/client`
+  `client-v1` 호환 facade
+- `src/client-v2`
+  채팅 동기화 엔진 실험 레이어
+
 ### 2.1 SessionClientLayer
 
 보통 먼저 `client-v1`의 세션 레이어를 transport로 생성한다.

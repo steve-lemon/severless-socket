@@ -31,6 +31,7 @@
 - 연결 타임아웃, handshake 타임아웃, heartbeat, 중복 messageId 제거를 포함한 신뢰성 연결 레이어
 - 연결/세션 유지 레이어와 도메인 비즈니스 API 레이어를 분리한 클라이언트 구조
 - 기존 세션/비즈니스 클라이언트 구현을 `client-v1`로 고정하고 `src/client`에서는 호환 facade 유지
+- 채팅형 mirror sync와 scheduler 실험을 위한 `client-v2` 동기화 엔진
 - `Profile.thumbnail` 대용량 인라인 데이터의 chunk upload + finalize 처리
 - 연결 상태와 지표를 외부에서 수집할 수 있는 monitoring callback
 - 상세 on/off가 가능한 진단 로깅과 sync scheduler 관찰 포인트
@@ -71,6 +72,10 @@
 │   │   ├── profile-client.ts
 │   │   ├── runtime.ts
 │   │   ├── session-layer.ts
+│   │   └── types.ts
+│   ├── client-v2/
+│   │   ├── chat-sync-client.spec.ts
+│   │   ├── chat-sync-client.ts
 │   │   └── types.ts
 │   ├── core/
 │   │   ├── auth.ts
@@ -126,6 +131,10 @@
   기존 세션/연결 유지 구현을 고정한 `client-v1` 기준 버전
 - [src/client-v1/profile-client.ts](src/client-v1/profile-client.ts)
   기존 `getProfile` / `setProfile` 비즈니스 구현의 `client-v1` 기준 버전
+- [src/client-v2/chat-sync-client.ts](src/client-v2/chat-sync-client.ts)
+  채팅형 mirror sync, scheduler, room monitor snapshot을 제공하는 `client-v2` 엔진
+- [src/client-v2/types.ts](src/client-v2/types.ts)
+  `client-v2`의 room snapshot, monitor snapshot, sync event/metric 타입 정의
 - [src/client/browser-smoke.ts](src/client/browser-smoke.ts)
   현재 facade를 통과해 표준 브라우저 동작을 확인하는 smoke 엔트리
 - [src/core/storage.ts](src/core/storage.ts)
@@ -170,6 +179,7 @@ export interface StorageSupportable<T extends Model> {
 - `SessionLayerOptions`는 `onEvent(event)`와 `onMetric(metric)` callback을 지원합니다.
 - `SessionLayerOptions.logger(entry)`와 `ChatSyncClientOptions.logger(entry)`로 진단 로그를 받을 수 있습니다.
 - `detailedLogging=false`이면 `debug` 로그는 억제되고, `info/warn/error`는 계속 남길 수 있습니다.
+- `client-v1`은 연결/세션 안정성 중심 레이어이고, `client-v2`는 채팅 sync 상태를 UI에 노출하는 실험 레이어입니다.
 - `ChatSyncClientV2`는 `onMonitorUpdate()`와 `getMonitorSnapshot()`을 통해 동기화 엔진의 현재 상태를
   실시간으로 받을 수 있어 React 같은 UI에서 바로 state로 바인딩하기 쉽습니다.
 - 주요 이벤트 예시:
