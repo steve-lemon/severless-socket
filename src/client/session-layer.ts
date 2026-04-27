@@ -1,10 +1,7 @@
-import { randomUUID } from "node:crypto";
-
-import WebSocket from "ws";
-
 import { SocketError } from "../core/errors.js";
+import { nowMs, syncServerTime } from "../core/time.js";
 import type { Envelope } from "../core/types.js";
-import { rawToText } from "../core/packet.js";
+import { createDefaultWebSocketFactory, createRequestId, decodeSocketData } from "./runtime.js";
 import type { HookEvent, SessionLayerOptions, SessionReferenceStore, SessionSnapshot, WebSocketLike } from "./types.js";
 
 class MemorySessionReferenceStore implements SessionReferenceStore {
@@ -26,7 +23,7 @@ class MemorySessionReferenceStore implements SessionReferenceStore {
 interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
-  timeout: NodeJS.Timeout;
+  timeout: ReturnType<typeof setTimeout>;
 }
 
 interface PendingHandshake {
@@ -52,9 +49,7 @@ export class SessionClientLayer {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
     this.sessionStore = options.sessionStore ?? new MemorySessionReferenceStore();
     this.reconnectEnabled = options.reconnect ?? true;
-    this.webSocketFactory =
-      options.webSocketFactory ??
-      ((url) => new WebSocket(url) as unknown as WebSocketLike);
+    this.webSocketFactory = options.webSocketFactory ?? createDefaultWebSocketFactory();
   }
 
   async connect(): Promise<void> {
@@ -75,8 +70,8 @@ export class SessionClientLayer {
             ? {
                 type: "session.resume",
                 sessionId: existingSessionId,
-                messageId: randomUUID(),
-                timestamp: Date.now(),
+                messageId: createRequestId(),
+                timestamp: nowMs(),
                 payload: {
                   client: this.options.clientKind ?? "node",
                   authToken: this.options.authToken
@@ -84,8 +79,8 @@ export class SessionClientLayer {
               }
             : {
                 type: "session.init",
-                messageId: randomUUID(),
-                timestamp: Date.now(),
+                messageId: createRequestId(),
+                timestamp: nowMs(),
                 payload: {
                   client: this.options.clientKind ?? "node",
                   authToken: this.options.authToken
@@ -94,12 +89,8 @@ export class SessionClientLayer {
           socket.send(JSON.stringify(envelope));
         } catch (error) {
           reject(
-            SocketError.wrap(error, {
-              statusCode: 400,
-              nameCode: "HANDSHAKE_PREPARE_FAILED",
-              message: "Failed to prepare session handshake.",
-              functionName: "connect",
-              retryable: false
+            SocketError.wrap(error, "HANDSHAKE_PREPARE_FAILED", {
+              functionName: "connect"
             })
           );
         }
@@ -116,12 +107,9 @@ export class SessionClientLayer {
         };
         if (this.pendingHandshake) {
           this.pendingHandshake.reject(
-            new SocketError({
-              statusCode: 409,
-              nameCode: "CONNECTION_CLOSED",
-              message: "Connection closed before session handshake completed.",
+            new SocketError("CONNECTION_CLOSED", {
               functionName: "connect",
-              retryable: this.reconnectEnabled
+              message: "Connection closed before session handshake completed."
             })
           );
           this.pendingHandshake = undefined;
@@ -134,12 +122,8 @@ export class SessionClientLayer {
 
       socket.onerror = (event) => {
         reject(
-          SocketError.wrap(event, {
-            statusCode: 400,
-            nameCode: "WEBSOCKET_ERROR",
-            message: "WebSocket error occurred.",
-            functionName: "connect",
-            retryable: this.reconnectEnabled
+          SocketError.wrap(event, "WEBSOCKET_ERROR", {
+            functionName: "connect"
           })
         );
       };
@@ -160,12 +144,8 @@ export class SessionClientLayer {
       connected: false
     };
     this.rejectPendingRequests(
-      new SocketError({
-        statusCode: 409,
-        nameCode: "CLIENT_DISCONNECTED",
-        message: "Client disconnected.",
-        functionName: "disconnect",
-        retryable: false
+      new SocketError("CLIENT_DISCONNECTED", {
+        functionName: "disconnect"
       })
     );
   }
@@ -174,22 +154,18 @@ export class SessionClientLayer {
     await this.connect();
     const socket = this.socket;
     if (!socket) {
-      throw new SocketError({
-        statusCode: 409,
-        nameCode: "SOCKET_NOT_CONNECTED",
-        message: "Socket is not connected.",
-        functionName: "invoke",
-        retryable: this.reconnectEnabled
+      throw new SocketError("SOCKET_NOT_CONNECTED", {
+        functionName: "invoke"
       });
     }
 
-    const requestId = randomUUID();
+    const requestId = createRequestId();
     const envelope: Envelope = {
       type: "request",
       sessionId: this.snapshot.sessionId,
-      messageId: randomUUID(),
+      messageId: createRequestId(),
       requestId,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: {
         action,
         mode: "request-response",
@@ -201,12 +177,9 @@ export class SessionClientLayer {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(requestId);
         reject(
-          new SocketError({
-            statusCode: 408,
-            nameCode: "REQUEST_TIMEOUT",
-            message: `Request timed out: ${action}`,
+          new SocketError("REQUEST_TIMEOUT", {
             functionName: "invoke",
-            retryable: true
+            message: `Request timed out: ${action}`
           })
         );
       }, this.requestTimeoutMs);
@@ -233,10 +206,11 @@ export class SessionClientLayer {
   }
 
   private async handleMessage(raw: string | ArrayBuffer | Uint8Array): Promise<void> {
-    const text = rawToText(raw);
+    const text = decodeSocketData(raw);
     const envelope = JSON.parse(text) as Envelope<Record<string, unknown>>;
 
     if (envelope.type === "server.ready") {
+      syncEnvelopeTime(envelope.payload);
       this.snapshot = {
         ...this.snapshot,
         connected: true,
@@ -246,6 +220,7 @@ export class SessionClientLayer {
     }
 
     if (envelope.type === "session.created" || envelope.type === "session.resumed") {
+      syncEnvelopeTime(envelope.payload);
       const sessionId = typeof envelope.sessionId === "string" ? envelope.sessionId : undefined;
       if (sessionId) {
         await this.sessionStore.setSessionId(sessionId);
@@ -263,6 +238,7 @@ export class SessionClientLayer {
     }
 
     if (envelope.type === "response" && envelope.requestId) {
+      syncEnvelopeTime(envelope.payload);
       const pending = this.pendingRequests.get(envelope.requestId);
       if (pending) {
         clearTimeout(pending.timeout);
@@ -283,6 +259,7 @@ export class SessionClientLayer {
     }
 
     if (envelope.type === "auth.rejected") {
+      syncEnvelopeTime(envelope.payload);
       await this.sessionStore.clearSessionId();
       const error = SocketError.fromPayload(envelope.payload, "handleMessage");
       if (this.pendingHandshake) {
@@ -294,6 +271,7 @@ export class SessionClientLayer {
     }
 
     if (envelope.type === "business.hook") {
+      syncEnvelopeTime(envelope.payload);
       const hook = envelope.payload as unknown as HookEvent;
       for (const listener of this.hookListeners) {
         listener(hook);
@@ -307,5 +285,15 @@ export class SessionClientLayer {
       pending.reject(error);
     }
     this.pendingRequests.clear();
+  }
+}
+
+function syncEnvelopeTime(payload: unknown): void {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return;
+  }
+  const serverTime = (payload as Record<string, unknown>).serverTime;
+  if (typeof serverTime === "number" && Number.isFinite(serverTime)) {
+    syncServerTime(serverTime);
   }
 }

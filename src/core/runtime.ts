@@ -4,6 +4,7 @@ import { StaticTokenAuthenticator } from "./auth.js";
 import { ProfileBusinessHandler, type BusinessHandler, type BusinessHook } from "./business.js";
 import { SocketError } from "./errors.js";
 import { SessionStorageSupport, StorageNotFoundError, type SessionRecord, type StorageSupportable } from "./storage.js";
+import { nowMs } from "./time.js";
 import type {
   Authenticator,
   ConnectionState,
@@ -46,7 +47,7 @@ export class SessionStore {
     subscriptions: string[] = [],
     authToken?: string
   ): Promise<SessionState> {
-    const now = Date.now();
+    const now = nowMs();
     const id = randomUUID();
     const record = await this.storage.set(id, {
       id,
@@ -67,7 +68,7 @@ export class SessionStore {
       const record = await this.storage.get(sessionId);
       const touched = await this.storage.set(sessionId, {
         ...record,
-        lastSeenAt: Date.now()
+        lastSeenAt: nowMs()
       });
       return this.toSessionState(touched);
     } catch (error) {
@@ -94,7 +95,7 @@ export class SessionStore {
       throw error;
     }
 
-    if (record.expiresAt <= Date.now()) {
+    if (record.expiresAt <= nowMs()) {
       return undefined;
     }
     if (record.userId !== expectedUserId) {
@@ -103,7 +104,7 @@ export class SessionStore {
     const mergedSubscriptions = [...new Set([...record.subscriptions, ...subscriptions])];
     const updated = await this.storage.set(sessionId, {
       ...record,
-      lastSeenAt: Date.now(),
+      lastSeenAt: nowMs(),
       subscriptions: mergedSubscriptions,
       authToken: authToken ?? record.authToken
     });
@@ -122,7 +123,7 @@ export class SessionStore {
     }
     const updated = await this.storage.set(sessionId, {
       ...record,
-      lastSeenAt: Date.now(),
+      lastSeenAt: nowMs(),
       subscriptions: [...new Set([...record.subscriptions, channel])]
     });
     return this.toSessionState(updated);
@@ -140,7 +141,7 @@ export class SessionStore {
     }
     const updated = await this.storage.set(sessionId, {
       ...record,
-      lastSeenAt: Date.now(),
+      lastSeenAt: nowMs(),
       subscriptions: record.subscriptions.filter((entry) => entry !== channel)
     });
     return this.toSessionState(updated);
@@ -215,7 +216,7 @@ export class TransferStore {
         totalChunks: chunk.totalChunks,
         totalSize: chunk.totalSize,
         receivedChunks: new Map<number, string>(),
-        createdAt: Date.now()
+        createdAt: nowMs()
       };
 
     state.receivedChunks.set(chunk.chunkIndex, chunk.data);
@@ -263,7 +264,7 @@ export class ServerRuntime {
   }
 
   openConnection(socket: SocketAdapter): RuntimeConnection {
-    const now = Date.now();
+    const now = nowMs();
     const connection: RuntimeConnection = {
       connectionId: socket.id,
       socket,
@@ -288,6 +289,7 @@ export class ServerRuntime {
       timestamp: now,
       payload: {
         connectionId: connection.connectionId,
+        serverTime: now,
         idleTimeoutMs: this.config.idleTimeoutMs,
         maxSessionLifetimeMs: this.config.sessionLifetimeMs,
         maxPacketBytes: this.config.maxPacketBytes,
@@ -321,7 +323,7 @@ export class ServerRuntime {
       return;
     }
     const traceId = randomUUID();
-    connection.lastActivityAt = Date.now();
+    connection.lastActivityAt = nowMs();
     const text = rawToText(raw);
     const packetBytes = byteLength(text);
 
@@ -329,12 +331,9 @@ export class ServerRuntime {
       this.sendError(
         connection,
         undefined,
-        new SocketError({
-          statusCode: 413,
-          nameCode: "PACKET_TOO_LARGE",
+        new SocketError("PACKET_TOO_LARGE", {
           message: `Packet size ${packetBytes} bytes exceeds max ${this.config.maxPacketBytes} bytes. Use chunk.send or reduce payload size.`,
-          functionName: "handleIncoming",
-          retryable: false
+          functionName: "handleIncoming"
         })
       );
       return;
@@ -345,12 +344,8 @@ export class ServerRuntime {
       this.sendError(
         connection,
         undefined,
-        new SocketError({
-          statusCode: 400,
-          nameCode: "PROTOCOL_INVALID_JSON",
-          message: "Message must be valid JSON.",
-          functionName: "handleIncoming",
-          retryable: false
+        new SocketError("PROTOCOL_INVALID_JSON", {
+          functionName: "handleIncoming"
         })
       );
       return;
@@ -399,7 +394,7 @@ export class ServerRuntime {
   }
 
   async tick(): Promise<void> {
-    const now = Date.now();
+    const now = nowMs();
     for (const connection of this.connections.values()) {
       const idleFor = now - connection.lastActivityAt;
       if (idleFor >= this.config.idleTimeoutMs) {
@@ -443,12 +438,9 @@ export class ServerRuntime {
       this.sendAuthRejected(
         connection,
         messageId,
-        new SocketError({
-          statusCode: 401,
-          nameCode: "AUTH_REJECTED",
+        new SocketError("AUTH_REJECTED", {
           message: auth.reasonCode ?? "Authentication was rejected.",
-          functionName: "handleSessionInit",
-          retryable: auth.retryable ?? false
+          functionName: "handleSessionInit"
         }),
         traceId
       );
@@ -466,12 +458,13 @@ export class ServerRuntime {
       sessionId: session.sessionId,
       requestId: messageId,
       messageId: `srv-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: {
         sessionId: session.sessionId,
         resumed: false,
-        expiresInMs: session.expiresAt - Date.now(),
-        subscriptions: [...session.subscriptions]
+        expiresInMs: session.expiresAt - nowMs(),
+        subscriptions: [...session.subscriptions],
+        serverTime: nowMs()
       }
     }, traceId);
   }
@@ -488,12 +481,9 @@ export class ServerRuntime {
       this.sendAuthRejected(
         connection,
         messageId,
-        new SocketError({
-          statusCode: 401,
-          nameCode: "AUTH_REJECTED",
+        new SocketError("AUTH_REJECTED", {
           message: auth.reasonCode ?? "Authentication was rejected.",
-          functionName: "handleSessionResume",
-          retryable: auth.retryable ?? false
+          functionName: "handleSessionResume"
         }),
         traceId
       );
@@ -504,12 +494,8 @@ export class ServerRuntime {
       this.sendError(
         connection,
         messageId,
-        new SocketError({
-          statusCode: 400,
-          nameCode: "SESSION_MISSING_ID",
-          message: "session.resume requires a sessionId.",
-          functionName: "handleSessionResume",
-          retryable: false
+        new SocketError("SESSION_MISSING_ID", {
+          functionName: "handleSessionResume"
         })
       );
       return;
@@ -525,8 +511,8 @@ export class ServerRuntime {
         type: "session.resume_rejected",
         requestId: messageId,
         messageId: `srv-${randomUUID()}`,
-        timestamp: Date.now(),
-        payload: { sessionId, reason: "missing_expired_or_user_mismatch" }
+        timestamp: nowMs(),
+        payload: { sessionId, reason: "missing_expired_or_user_mismatch", serverTime: nowMs() }
       }, traceId);
       return;
     }
@@ -539,12 +525,13 @@ export class ServerRuntime {
       sessionId: session.sessionId,
       requestId: messageId,
       messageId: `srv-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: {
         sessionId: session.sessionId,
         resumed: true,
-        expiresInMs: session.expiresAt - Date.now(),
-        subscriptions: [...session.subscriptions]
+        expiresInMs: session.expiresAt - nowMs(),
+        subscriptions: [...session.subscriptions],
+        serverTime: nowMs()
       }
     }, traceId);
   }
@@ -569,8 +556,8 @@ export class ServerRuntime {
         sessionId: session.sessionId,
         requestId: messageId,
         messageId: `srv-${randomUUID()}`,
-        timestamp: Date.now(),
-        payload: { serverTime: Date.now(), echo: envelope.payload ?? {} }
+        timestamp: nowMs(),
+        payload: { serverTime: nowMs(), echo: envelope.payload ?? {} }
       }, traceId);
     }, this.config.heartbeatAckDelayMs);
   }
@@ -591,12 +578,9 @@ export class ServerRuntime {
       this.sendError(
         connection,
         messageId,
-        new SocketError({
-          statusCode: 400,
-          nameCode: "CHANNEL_REQUIRED",
+        new SocketError("CHANNEL_REQUIRED", {
           message: "subscribe requires a channel.",
-          functionName: "handleSubscribe",
-          retryable: false
+          functionName: "handleSubscribe"
         })
       );
       return;
@@ -609,7 +593,7 @@ export class ServerRuntime {
       requestId: messageId,
       channel,
       messageId: `srv-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: { channel, subscriberCount }
     }, traceId);
   }
@@ -630,12 +614,9 @@ export class ServerRuntime {
       this.sendError(
         connection,
         messageId,
-        new SocketError({
-          statusCode: 400,
-          nameCode: "CHANNEL_REQUIRED",
+        new SocketError("CHANNEL_REQUIRED", {
           message: "unsubscribe requires a channel.",
-          functionName: "handleUnsubscribe",
-          retryable: false
+          functionName: "handleUnsubscribe"
         })
       );
       return;
@@ -648,7 +629,7 @@ export class ServerRuntime {
       requestId: messageId,
       channel,
       messageId: `srv-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: { channel, subscriberCount }
     }, traceId);
   }
@@ -669,12 +650,9 @@ export class ServerRuntime {
       this.sendError(
         connection,
         messageId,
-        new SocketError({
-          statusCode: 400,
-          nameCode: "CHANNEL_REQUIRED",
+        new SocketError("CHANNEL_REQUIRED", {
           message: "publish requires a channel.",
-          functionName: "handlePublish",
-          retryable: false
+          functionName: "handlePublish"
         })
       );
       return;
@@ -694,7 +672,7 @@ export class ServerRuntime {
         channel,
         requestId: messageId,
         messageId: `fanout-${randomUUID()}`,
-        timestamp: Date.now(),
+        timestamp: nowMs(),
         payload: { fromSessionId: session.sessionId, data: payload.data ?? envelope.payload }
       }, traceId);
       delivered += 1;
@@ -705,7 +683,7 @@ export class ServerRuntime {
       channel,
       requestId: messageId,
       messageId: `srv-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: { channel, delivered }
     }, traceId);
   }
@@ -730,7 +708,7 @@ export class ServerRuntime {
         sessionId: session.sessionId,
         requestId: correlationId,
         messageId: `ack-${randomUUID()}`,
-        timestamp: Date.now(),
+        timestamp: nowMs(),
         payload: { accepted: true }
       }, traceId);
     }
@@ -746,11 +724,11 @@ export class ServerRuntime {
         sessionId: session.sessionId,
         requestId: correlationId,
         messageId: `res-${randomUUID()}`,
-        timestamp: Date.now(),
+        timestamp: nowMs(),
         payload: {
           action,
           mode,
-          serverTime: Date.now(),
+          serverTime: nowMs(),
           contextIsStateless: true,
           data: result.data
         }
@@ -767,11 +745,11 @@ export class ServerRuntime {
       sessionId: session.sessionId,
       requestId: correlationId,
       messageId: `res-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: {
         action,
         mode,
-        serverTime: Date.now(),
+        serverTime: nowMs(),
         contextIsStateless: true,
         echoed: action === "echo-large-text" ? buildLargeText(payload) : payload.data ?? envelope.payload
       }
@@ -798,12 +776,8 @@ export class ServerRuntime {
       this.sendError(
         connection,
         messageId,
-        new SocketError({
-          statusCode: 422,
-          nameCode: "CHUNK_INVALID_PAYLOAD",
-          message: "chunk.send payload is incomplete.",
-          functionName: "handleChunk",
-          retryable: false
+        new SocketError("CHUNK_INVALID_PAYLOAD", {
+          functionName: "handleChunk"
         })
       );
       return;
@@ -821,7 +795,7 @@ export class ServerRuntime {
       sessionId: session.sessionId,
       requestId: messageId,
       messageId: `chunk-ack-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: {
         transferId,
         chunkIndex,
@@ -843,7 +817,7 @@ export class ServerRuntime {
       sessionId: session.sessionId,
       requestId: messageId,
       messageId: `chunk-complete-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: {
         transferId,
         totalChunks,
@@ -869,7 +843,7 @@ export class ServerRuntime {
       sessionId: session.sessionId,
       requestId: messageId,
       messageId: `evt-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: { originalType: envelope.type, statelessHandler: true }
     }, traceId);
   }
@@ -879,12 +853,8 @@ export class ServerRuntime {
       this.sendError(
         connection,
         messageId,
-        new SocketError({
-          statusCode: 401,
-          nameCode: "SESSION_REQUIRED",
-          message: "Initialize or resume a session first.",
-          functionName: "requireSession",
-          retryable: true
+        new SocketError("SESSION_REQUIRED", {
+          functionName: "requireSession"
         })
       );
       return undefined;
@@ -894,12 +864,8 @@ export class ServerRuntime {
       this.sendError(
         connection,
         messageId,
-        new SocketError({
-          statusCode: 410,
-          nameCode: "SESSION_EXPIRED",
-          message: "Session is missing or expired.",
-          functionName: "requireSession",
-          retryable: true
+        new SocketError("SESSION_EXPIRED", {
+          functionName: "requireSession"
         })
       );
       return undefined;
@@ -916,7 +882,7 @@ export class ServerRuntime {
         type: "business.hook",
         sessionId,
         messageId: `hook-${randomUUID()}`,
-        timestamp: Date.now(),
+        timestamp: nowMs(),
         payload: hook
       }, traceId);
     }
@@ -933,12 +899,9 @@ export class ServerRuntime {
     if (!packetized) {
       const fallback = createErrorEnvelope(
         envelope.requestId,
-        new SocketError({
-          statusCode: 413,
-          nameCode: "PACKET_UNSPLITTABLE",
+        new SocketError("PACKET_UNSPLITTABLE", {
           message: `Outgoing packet exceeds max ${this.config.maxPacketBytes} bytes and could not be chunked automatically.`,
-          functionName: "send",
-          retryable: false
+          functionName: "send"
         })
       );
       connection.socket.send(JSON.stringify(fallback));
@@ -977,7 +940,7 @@ export class ServerRuntime {
       type: "auth.rejected",
       requestId,
       messageId: `auth-${randomUUID()}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: error.toPayload()
     }, traceId);
     connection.socket.close(4002, error.nameCode);
@@ -989,7 +952,7 @@ function createErrorEnvelope(requestId: string | undefined, error: SocketError):
     type: "error",
     requestId,
     messageId: `err-${randomUUID()}`,
-    timestamp: Date.now(),
+    timestamp: nowMs(),
     payload: error.toPayload()
   };
 }

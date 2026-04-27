@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { Envelope } from "./types.js";
+import { nowMs } from "./time.js";
 
 const CHUNKABLE_PATHS = [
   ["data"],
@@ -102,7 +103,7 @@ export function packetizeEnvelope(
       requestId: envelope.requestId,
       channel: envelope.channel,
       messageId: `${envelope.messageId ?? envelope.type}-chunk-${index}`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: {
         ...cloneWithReplacedPath(payload, path, chunk),
         chunkIndex: index,
@@ -120,7 +121,7 @@ export function packetizeEnvelope(
       requestId: envelope.requestId,
       channel: envelope.channel,
       messageId: `${envelope.messageId ?? envelope.type}-complete`,
-      timestamp: Date.now(),
+      timestamp: nowMs(),
       payload: {
         fieldPath: path.join("."),
         totalChunks: chunks.length,

@@ -294,6 +294,13 @@
 - 연결 상태 변경 이벤트 제공
 - 메시지 송수신 메트릭 훅 제공 검토
 
+### 7.5 시간 동기화
+
+- 런타임 구현은 직접 `Date.now()`를 호출하지 않고 공통 시간 공급자 함수를 사용해야 한다.
+- 기본 시간 공급자는 `nowMs()` 형태로 정의하고, 필요 시 서버 기준 오프셋을 반영할 수 있어야 한다.
+- 클라이언트는 서버가 전달한 `serverTime`을 이용해 로컬 시간을 보정할 수 있어야 한다.
+- timeout, heartbeat, packet timestamp, session timestamp 계산은 모두 같은 시간 공급자를 기준으로 해야 한다.
+
 ## 8. 상위 아키텍처
 
 권장 내부 구성:
@@ -440,7 +447,8 @@ export interface ServerlessSocketClient {
   "timestamp": 1777270000100,
   "payload": {
     "resumed": true,
-    "expiresInMs": 7200000
+    "expiresInMs": 7200000,
+    "serverTime": 1777270000100
   }
 }
 ```
@@ -454,7 +462,9 @@ export interface ServerlessSocketClient {
   "requestId": "msg-001",
   "timestamp": 1777270000101,
   "payload": {
-    "code": "auth.invalid_token",
+    "code": "401",
+    "name": "AUTH_REJECTED",
+    "message": "401 AUTH_REJECTED - Invalid token @handleSessionInit()",
     "retryable": false
   }
 }
@@ -481,7 +491,9 @@ export interface ServerlessSocketClient {
   "messageId": "msg-004",
   "requestId": "msg-003",
   "timestamp": 1777270005050,
-  "payload": {}
+  "payload": {
+    "serverTime": 1777270005050
+  }
 }
 ```
 
@@ -604,16 +616,21 @@ export interface ServerlessSocketClient {
 - 내부 에러를 표준 형식으로 감싼다.
 - wire payload와 runtime error를 같은 모델로 다룬다.
 - 재시도 가능 여부와 후속 조치를 일관되게 표현한다.
+- `statusCode`와 `nameCode`는 에러 코드 테이블에서 결정되고, 생성 시에는 임의로 분리 입력하지 않는다.
 
-권장 필드:
+생성 규칙:
+
+- `SocketError`는 `nameCode` 하나를 기준으로 생성한다.
+- `statusCode`, `retryable`, 기본 메시지, 후속 조치는 코드 테이블에서 자동 해석한다.
+- 생성 시 선택 입력은 상세 메시지와 함수 이름, 그리고 선택적 `cause`/`details` 정도로 제한한다.
+
+권장 wire 필드:
 
 - `code`
 - `name`
 - `message`
 - `retryable`
-- `sessionId`
-- `messageId`
-- `cause`
+- `details`
 
 ### 14.3 에러 이후 요구되는 동작
 
@@ -636,6 +653,28 @@ export interface ServerlessSocketClient {
 
 - 각 에러는 숫자 코드, 이름 코드, 의미, retryable 여부, 후속 조치를 함께 문서화해야 한다.
 - close code와 error code의 관계가 있으면 명시해야 한다.
+
+### 14.4 에러 코드 테이블
+
+에러 코드는 별도 코드 테이블을 source of truth로 사용해야 한다.
+
+최소 컬럼:
+
+- `statusCode`
+- `nameCode`
+- `retryable`
+- `defaultMessage`
+- `requiredAction`
+
+예시:
+
+| statusCode | nameCode | retryable | 의미 | requiredAction |
+| --- | --- | --- | --- | --- |
+| `401` | `AUTH_REJECTED` | `false` | 인증 실패 | 토큰 갱신 또는 재로그인 요구 |
+| `408` | `REQUEST_TIMEOUT` | `true` | 응답 제한 시간 초과 | 재시도 정책 적용 또는 사용자에게 timeout 표시 |
+| `410` | `SESSION_EXPIRED` | `true` | 세션 만료/유실 | 기존 세션 폐기 후 새 세션 생성 또는 fail-fast |
+| `413` | `PACKET_TOO_LARGE` | `false` | 패킷 크기 초과 | payload 축소 또는 chunk 전송 사용 |
+| `500` | `INTERNAL_RUNTIME_ERROR` | `false` | 내부 런타임 오류 | 로그 확인 후 구현 수정 |
 
 ## 15. 보안 고려사항
 

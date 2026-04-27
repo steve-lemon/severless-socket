@@ -27,6 +27,7 @@
 - 구조화 로그 기반 mock/real 비교 틀
 - `StorageSupportable` 기반 NoSQL 스타일 저장소 추상화
 - 표준 `SocketError` 기반 에러 포맷과 래핑
+- 공통 시간 소스 기반 서버 시간 보정 구조
 - 시나리오 카탈로그와 자동 spec
 
 아직 포함되지 않은 것:
@@ -55,10 +56,13 @@
 │   │   ├── business.ts
 │   │   ├── config.ts
 │   │   ├── conformance.ts
+│   │   ├── error-codes.ts
+│   │   ├── errors.ts
 │   │   ├── logger.ts
 │   │   ├── packet.ts
 │   │   ├── runtime.ts
 │   │   ├── storage.ts
+│   │   ├── time.ts
 │   │   └── types.ts
 │   ├── domain/
 │   │   └── profile.ts
@@ -87,10 +91,16 @@
   웹소켓 연결, 세션 복구, request-response, hook 수신을 담당하는 클라이언트 핵심 레이어
 - [src/client/profile-client.ts](/Users/dujung/Documents/ServerlessSocket/src/client/profile-client.ts)
   `getProfile` / `setProfile` 비즈니스 API 레이어
+- [src/client/browser-smoke.ts](/Users/dujung/Documents/ServerlessSocket/src/client/browser-smoke.ts)
+  표준 브라우저에서 native `WebSocket`으로 동작 여부를 확인하는 smoke 엔트리
 - [src/core/storage.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.ts)
   `Model`, `StorageSupportable`, 메모리형 NoSQL 저장소 구현
 - [src/core/errors.ts](/Users/dujung/Documents/ServerlessSocket/src/core/errors.ts)
   표준 에러 메시지 포맷과 `SocketError` 래퍼
+- [src/core/error-codes.ts](/Users/dujung/Documents/ServerlessSocket/src/core/error-codes.ts)
+  `statusCode`, `nameCode`, `retryable`, 후속 조치의 source of truth 역할을 하는 에러 코드 테이블
+- [src/core/time.ts](/Users/dujung/Documents/ServerlessSocket/src/core/time.ts)
+  `nowMs()` 기반 공통 시간 소스와 서버 시간 오프셋 동기화 유틸
 - [src/mock-server.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.ts)
   WebSocket 기반 mock 서버 엔트리포인트
 
@@ -112,6 +122,13 @@ export interface StorageSupportable<T extends Model> {
 ```
 
 현재 mock 구현은 메모리 기반 `SessionStorageSupport`를 사용하고, 실제 서버는 같은 인터페이스를 구현하는 저장소 adapter로 교체하는 구조입니다.
+
+## 시간과 에러 규칙
+
+- 런타임 코드에서는 직접 `Date.now()`를 사용하지 않고 [src/core/time.ts](/Users/dujung/Documents/ServerlessSocket/src/core/time.ts)의 `nowMs()`를 사용합니다.
+- 브라우저 클라이언트는 서버 메시지의 `serverTime`을 받으면 로컬 오프셋을 보정할 수 있습니다.
+- `SocketError`는 [src/core/error-codes.ts](/Users/dujung/Documents/ServerlessSocket/src/core/error-codes.ts)의 코드 테이블을 기준으로 생성됩니다.
+- 표준 에러 메시지 포맷은 항상 `4XX SOME_CODE - message @func()` 형식입니다.
 
 ## 실행
 
@@ -160,9 +177,11 @@ npm run spec
 - 시나리오 카탈로그 검증: [src/test-scenarios.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/test-scenarios.spec.ts)
 - mock 서버 통합 검증: [src/mock-server.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/mock-server.spec.ts)
 - 클라이언트 비즈니스/세션 레이어 검증: [src/client/profile-client.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/profile-client.spec.ts)
+- 브라우저 번들 호환성 검증: [src/client/browser-compat.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/browser-compat.spec.ts)
 - conformance 검증: [src/conformance.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/conformance.spec.ts)
 - 저장소 계약 검증: [src/core/storage.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/storage.spec.ts)
 - 에러 포맷/래퍼 검증: [src/core/errors.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/errors.spec.ts)
+- 공통 시간 보정 검증: [src/core/time.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/core/time.spec.ts)
 - 클라이언트 에러 해석 검증: [src/client/error-handling.spec.ts](/Users/dujung/Documents/ServerlessSocket/src/client/error-handling.spec.ts)
 
 ## conformance 방향
@@ -179,6 +198,8 @@ mock 서버와 실제 서버는 같은 시나리오와 같은 로그 계약으�
 ```bash
 REAL_SERVER_URL=wss://example.com/ws npm run spec
 ```
+
+브라우저 smoke 페이지는 [public/browser-compat.html](/Users/dujung/Documents/ServerlessSocket/public/browser-compat.html) 에서 확인할 수 있습니다.
 
 ## 다음 추천 단계
 

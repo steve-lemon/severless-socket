@@ -7,6 +7,7 @@ import type { Readable } from "node:stream";
 
 import { ProfileServiceClient } from "./profile-client.js";
 import { SessionClientLayer } from "./session-layer.js";
+import { createNodeWebSocketFactory } from "./node-websocket.js";
 import type { Profile } from "../domain/profile.js";
 
 const HOST = "127.0.0.1";
@@ -19,7 +20,8 @@ test("profile client separates session layer from business API and returns async
   try {
     const sessionLayer = new SessionClientLayer({
       url: URL,
-      authToken: "valid-test-token"
+      authToken: "valid-test-token",
+      webSocketFactory: createNodeWebSocketFactory()
     });
     const client = new ProfileServiceClient(sessionLayer);
 
@@ -47,7 +49,8 @@ test("profile client can receive server-driven business hooks via onHook", async
   try {
     const sessionLayer = new SessionClientLayer({
       url: URL,
-      authToken: "valid-test-token"
+      authToken: "valid-test-token",
+      webSocketFactory: createNodeWebSocketFactory()
     });
     const client = new ProfileServiceClient(sessionLayer);
     const receivedHooks: Array<{ hook: string; data: Profile }> = [];

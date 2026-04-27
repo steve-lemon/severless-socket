@@ -7,6 +7,7 @@ import type { Readable } from "node:stream";
 import WebSocket from "ws";
 
 import { compareComparableLogStreams, type NormalizedComparableLogEvent } from "./logger.js";
+import { nowMs } from "./time.js";
 import type { ComparableLogEvent, Envelope } from "./types.js";
 
 export interface TargetRuntime {
@@ -34,7 +35,7 @@ export async function runBasicHandshakeTrace(target: TargetRuntime): Promise<Tra
       JSON.stringify({
         type: "session.init",
         messageId: `conformance-${target.name}`,
-        timestamp: Date.now(),
+        timestamp: nowMs(),
         payload: {
           client: "node",
           authToken: "valid-test-token"
@@ -94,8 +95,8 @@ export async function startLocalMock(
 }
 
 async function waitForMessage(received: Envelope[], type: string, timeoutMs = 5_000): Promise<Envelope> {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < timeoutMs) {
+  const startedAt = nowMs();
+  while (nowMs() - startedAt < timeoutMs) {
     const found = received.find((event) => event.type === type);
     if (found) {
       return found;
@@ -135,14 +136,14 @@ function normalizeEvents(events: Envelope[]): string {
 
 function waitUntil(predicate: () => boolean, timeoutMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
-    const startedAt = Date.now();
+    const startedAt = nowMs();
     const timer = setInterval(() => {
       if (predicate()) {
         clearInterval(timer);
         resolve();
         return;
       }
-      if (Date.now() - startedAt >= timeoutMs) {
+      if (nowMs() - startedAt >= timeoutMs) {
         clearInterval(timer);
         reject(new Error("Timed out waiting for condition."));
       }

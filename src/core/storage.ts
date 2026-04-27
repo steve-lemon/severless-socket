@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { nowMs } from "./time.js";
 
 export interface Model {
   id?: string;
@@ -61,7 +62,7 @@ export class SessionStorageSupport extends InMemoryNoSqlStorage<SessionRecord> {
     const id = body.id ?? randomUUID();
     const userId = body.userId;
     const client = body.client ?? "unknown";
-    const createdAt = body.createdAt ?? Date.now();
+    const createdAt = body.createdAt ?? nowMs();
     const expiresAt = body.expiresAt ?? createdAt;
     const lastSeenAt = body.lastSeenAt ?? createdAt;
     const subscriptions = Array.isArray(body.subscriptions)
@@ -98,7 +99,7 @@ export class ProfileStorageSupport extends InMemoryNoSqlStorage<ProfileRecord> {
   bodyToModel(body: Partial<ProfileRecord>, throwable = true): ProfileRecord {
     const id = body.id ?? randomUUID();
     const displayName = body.displayName ?? id;
-    const updatedAt = body.updatedAt ?? Date.now();
+    const updatedAt = body.updatedAt ?? nowMs();
 
     if (throwable && !displayName) {
       throw new Error("ProfileRecord.displayName is required.");

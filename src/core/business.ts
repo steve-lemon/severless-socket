@@ -1,5 +1,6 @@
 import type { Envelope, SessionState } from "./types.js";
 import type { StorageSupportable } from "./storage.js";
+import { nowMs } from "./time.js";
 import type { Profile } from "../domain/profile.js";
 
 export interface BusinessRequestContext {
@@ -46,7 +47,7 @@ export class ProfileBusinessHandler implements BusinessHandler {
       ...updates,
       id: profileId,
       type: "profile",
-      updatedAt: Date.now()
+      updatedAt: nowMs()
     });
 
     return {
@@ -65,7 +66,7 @@ export class ProfileBusinessHandler implements BusinessHandler {
     try {
       return await this.storage.get(profileId);
     } catch {
-      const now = Date.now();
+      const now = nowMs();
       return this.storage.set(profileId, {
         id: profileId,
         type: "profile",
