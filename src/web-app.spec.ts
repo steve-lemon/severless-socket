@@ -4,9 +4,13 @@ import test from "node:test";
 
 import type { ChatSyncItem } from "./client-v2/types.js";
 import {
+  appendDemoTrafficPoint,
+  buildDemoTrafficPolyline,
   createDemoHeartbeatView,
+  createDemoTrafficPoint,
   isDemoHeartbeatEvent,
-  latestFirstChatItems
+  latestFirstChatItems,
+  summarizeDemoTraffic
 } from "./web-demo-ui.js";
 
 test("react multi-client demo is wired to the socket layers and documented", async () => {
@@ -25,6 +29,17 @@ test("react multi-client demo is wired to the socket layers and documented", asy
   assert.match(appSource, /createDemoHeartbeatView/);
   assert.match(appSource, /isDemoHeartbeatEvent/);
   assert.match(appSource, /latestFirstChatItems/);
+  assert.match(appSource, /TrafficTimeline/);
+  assert.match(appSource, /buildDemoTrafficPolyline/);
+  assert.match(appSource, /TRAFFIC_SAMPLE_INTERVAL_MS/);
+  assert.match(appSource, /TRAFFIC_MIN_WINDOW_MS/);
+  assert.match(appSource, /TRAFFIC_MAX_WINDOW_MS/);
+  assert.match(appSource, /DEFAULT_TRAFFIC_WINDOW_MS/);
+  assert.match(appSource, /trafficWindowMs/);
+  assert.match(appSource, /authorLabelMap/);
+  assert.match(appSource, /createAuthorLabelMap/);
+  assert.match(appSource, /formatAuthorName/);
+  assert.match(appSource, /setInterval/);
   assert.match(appSource, /sendMessage/);
   assert.match(appSource, /INITIAL_CLIENTS/);
   assert.equal(packageJson.scripts["web:dev"], "vite --host 127.0.0.1");
@@ -33,6 +48,13 @@ test("react multi-client demo is wired to the socket layers and documented", asy
   assert.ok(packageJson.scripts["web:dev"]);
   assert.match(docsSource, /npm run start:mock/);
   assert.match(docsSource, /npm run web:dev/);
+  assert.match(docsSource, /traffic timeline/);
+  assert.match(docsSource, /샘플링/);
+  assert.match(docsSource, /15초/);
+  assert.match(docsSource, /3분/);
+  assert.match(docsSource, /10초/);
+  assert.match(docsSource, /작성자 이름/);
+  assert.match(docsSource, /Aurora/);
 });
 
 test("react demo compresses heartbeat into latest state and sorts messages newest first", () => {
@@ -57,6 +79,49 @@ test("react demo compresses heartbeat into latest state and sorts messages newes
     latestFirstChatItems(items, 3).map((item) => item.text),
     ["pending-newer", "latest", "middle"]
   );
+});
+
+test("react demo builds bounded traffic timelines for chart rendering", () => {
+  const points = [
+    createDemoTrafficPoint({
+      at: 1_000,
+      label: "connect.succeeded",
+      queueDepth: 0,
+      activeSyncs: 0,
+      pendingOutboundMessages: 0,
+      roomsNeedingSync: 0,
+      eventCount: 1
+    }),
+    createDemoTrafficPoint({
+      at: 2_000,
+      label: "scheduler",
+      queueDepth: 2,
+      activeSyncs: 1,
+      pendingOutboundMessages: 1,
+      roomsNeedingSync: 2
+    }),
+    createDemoTrafficPoint({
+      at: 3_000,
+      label: "message.loop.confirmed_visible_ms",
+      latencyMs: 120,
+      heartbeatCount: 1
+    })
+  ];
+
+  assert.equal(appendDemoTrafficPoint(points, createDemoTrafficPoint({ at: 4_000, label: "trim" }), 2).length, 2);
+  assert.deepEqual(
+    appendDemoTrafficPoint(points, createDemoTrafficPoint({ at: 4_000, label: "trim" }), 2).map((point) => point.label),
+    ["message.loop.confirmed_visible_ms", "trim"]
+  );
+
+  const summary = summarizeDemoTraffic(points);
+  assert.equal(summary.sampleCount, 3);
+  assert.equal(summary.windowMs, 2_000);
+  assert.equal(summary.maxQueueDepth, 2);
+  assert.equal(summary.maxLatencyMs, 120);
+  assert.equal(summary.totalHeartbeats, 1);
+  assert.equal(summary.totalEvents, 1);
+  assert.equal(buildDemoTrafficPolyline(points, "queueDepth", 100, 50, 5), "5,45 50,5 95,45");
 });
 
 function createItem(text: string, serverSeq: number, createdAt: number): ChatSyncItem {

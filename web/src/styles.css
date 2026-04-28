@@ -147,7 +147,14 @@ h2 {
 
 .controlDeck {
   display: grid;
-  grid-template-columns: minmax(14rem, 2fr) minmax(10rem, 1fr) 8rem 8rem auto minmax(16rem, auto);
+  grid-template-columns:
+    minmax(14rem, 2fr)
+    minmax(10rem, 1fr)
+    8rem
+    8rem
+    minmax(14rem, 1.3fr)
+    auto
+    minmax(16rem, auto);
   gap: 0.9rem;
   align-items: end;
   border-radius: 1.6rem;
@@ -168,6 +175,20 @@ h2 {
   flex-direction: row;
   align-items: center;
   padding-bottom: 0.7rem;
+}
+
+.sliderControl {
+  align-self: stretch;
+}
+
+.sliderControl input[type="range"] {
+  padding: 0;
+}
+
+.rangeValue {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 800;
 }
 
 .checkLine input,
@@ -246,6 +267,7 @@ h2 {
 .stats div,
 .monitorStrip,
 .heartbeatStrip,
+.trafficPanel,
 .message,
 .timelineItem,
 .errorBox {
@@ -315,6 +337,123 @@ h2 {
   border-color: rgba(185, 28, 28, 0.3);
 }
 
+.trafficPanel {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+  padding: 0.7rem;
+}
+
+.trafficPanel header {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  align-items: start;
+}
+
+.trafficPanel header div {
+  display: grid;
+  gap: 0.12rem;
+}
+
+.trafficPanel header strong {
+  font-size: 0.83rem;
+}
+
+.trafficPanel header span,
+.trafficPanel header small {
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+}
+
+.trafficChart {
+  width: 100%;
+  height: 7rem;
+  border-radius: 0.9rem;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.2)),
+    repeating-linear-gradient(90deg, rgba(24, 33, 31, 0.06) 0 1px, transparent 1px 34px);
+}
+
+.trafficGrid {
+  stroke: rgba(24, 33, 31, 0.12);
+  stroke-width: 1;
+}
+
+.trafficLine {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.3;
+  opacity: 0.88;
+}
+
+.trafficLine.queue,
+.trafficLegend .queue {
+  color: #0e7490;
+  stroke: #0e7490;
+}
+
+.trafficLine.sync,
+.trafficLegend .sync {
+  color: #c2410c;
+  stroke: #c2410c;
+}
+
+.trafficLine.pending,
+.trafficLegend .pending {
+  color: #166534;
+  stroke: #166534;
+}
+
+.trafficLine.needs,
+.trafficLegend .needs {
+  color: #b45309;
+  stroke: #b45309;
+}
+
+.trafficLine.latency,
+.trafficLegend .latency {
+  color: #334155;
+  stroke: #334155;
+}
+
+.trafficDot {
+  opacity: 0.9;
+}
+
+.trafficDot.info {
+  fill: #64748b;
+}
+
+.trafficDot.ok {
+  fill: #16a34a;
+}
+
+.trafficDot.warn {
+  fill: #d97706;
+}
+
+.trafficDot.error {
+  fill: #dc2626;
+}
+
+.trafficEmpty {
+  fill: var(--ink-soft);
+  font-size: 0.72rem;
+}
+
+.trafficLegend {
+  display: flex;
+  gap: 0.4rem 0.65rem;
+  flex-wrap: wrap;
+  font-size: 0.71rem;
+}
+
+.trafficLegend span {
+  font-weight: 800;
+}
+
 .activeToggle {
   display: flex;
   align-items: center;
@@ -339,10 +478,15 @@ h2 {
 
 .message {
   display: grid;
-  grid-template-columns: 3.3rem minmax(0, 1fr) auto;
+  grid-template-columns: 3.3rem minmax(0, 1fr);
   gap: 0.6rem;
-  align-items: center;
+  align-items: start;
   padding: 0.65rem;
+}
+
+.messageBody {
+  display: grid;
+  gap: 0.28rem;
 }
 
 .message-pending {
@@ -353,12 +497,16 @@ h2 {
 .message span,
 .message small {
   color: var(--ink-soft);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
 }
 
 .message p {
   margin: 0;
   word-break: break-word;
+}
+
+.message small {
+  letter-spacing: 0.02em;
 }
 
 .empty {
@@ -445,9 +593,5 @@ h2 {
 
   .message {
     grid-template-columns: 2.5rem minmax(0, 1fr);
-  }
-
-  .message small {
-    grid-column: 2;
   }
 }

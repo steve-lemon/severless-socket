@@ -11,7 +11,12 @@ import {
   useState
 } from "react";
 
-import { SessionClientLayer, type ClientDiagnosticLog, type SessionMonitorEvent } from "serverless-socket/client-v1";
+import {
+  SessionClientLayer,
+  type ClientDiagnosticLog,
+  type SessionMetric,
+  type SessionMonitorEvent
+} from "serverless-socket/client-v1";
 import {
   ChatSyncClientV2,
   type ChatRoomSnapshot,
@@ -22,10 +27,17 @@ import {
 } from "serverless-socket/client-v2";
 import { nowMs } from "../../src/core/time.js";
 import {
+  appendDemoTrafficPoint,
+  buildDemoTrafficPolyline,
   createDemoHeartbeatView,
+  createDemoTrafficPoint,
   isDemoHeartbeatEvent,
   latestFirstChatItems,
-  type DemoHeartbeatView
+  summarizeDemoTraffic,
+  type DemoHeartbeatView,
+  type DemoTone,
+  type DemoTrafficPoint,
+  type DemoTrafficPointInput
 } from "../../src/web-demo-ui.js";
 
 type ClientStatus = "idle" | "connecting" | "watching" | "connected" | "error";
@@ -43,7 +55,7 @@ interface TimelineItem {
   at: number;
   label: string;
   detail: string;
-  tone: "info" | "ok" | "warn" | "error";
+  tone: DemoTone;
 }
 
 interface RuntimeRef {
@@ -54,6 +66,10 @@ interface RuntimeRef {
 
 const DEFAULT_WS_URL = "ws://127.0.0.1:8787/ws";
 const DEFAULT_ROOM_ID = "demo-room";
+const TRAFFIC_SAMPLE_INTERVAL_MS = 250;
+const TRAFFIC_MIN_WINDOW_MS = 10_000;
+const TRAFFIC_MAX_WINDOW_MS = 3 * 60_000;
+const DEFAULT_TRAFFIC_WINDOW_MS = 15_000;
 
 const INITIAL_CLIENTS: DemoClientConfig[] = [
   { id: "client-a", label: "Aurora", token: "valid-demo-a", priority: 0, accent: "#0e7490" },
@@ -69,7 +85,9 @@ export function App(): ReactElement {
   const [runKey, setRunKey] = useState(0);
   const [syncBatchSize, setSyncBatchSize] = useState(25);
   const [maxConcurrentSyncs, setMaxConcurrentSyncs] = useState(2);
+  const [trafficWindowMs, setTrafficWindowMs] = useState(DEFAULT_TRAFFIC_WINDOW_MS);
   const [detailedLogging, setDetailedLogging] = useState(false);
+  const authorLabelMap = createAuthorLabelMap(clients);
 
   function restart(): void {
     setDemoEnabled(true);
@@ -140,6 +158,18 @@ export function App(): ReactElement {
             onChange={(event) => setMaxConcurrentSyncs(Number(event.target.value))}
           />
         </label>
+        <label className="sliderControl">
+          Timeline window
+          <input
+            type="range"
+            min={TRAFFIC_MIN_WINDOW_MS / 1_000}
+            max={TRAFFIC_MAX_WINDOW_MS / 1_000}
+            step="5"
+            value={trafficWindowMs / 1_000}
+            onChange={(event) => setTrafficWindowMs(Number(event.target.value) * 1_000)}
+          />
+          <span className="rangeValue">{formatDuration(trafficWindowMs)}</span>
+        </label>
         <label className="checkLine">
           <input
             type="checkbox"
@@ -172,6 +202,8 @@ export function App(): ReactElement {
             roomId={roomId}
             syncBatchSize={syncBatchSize}
             maxConcurrentSyncs={maxConcurrentSyncs}
+            trafficWindowMs={trafficWindowMs}
+            authorLabelMap={authorLabelMap}
             detailedLogging={detailedLogging}
           />
         ))}
@@ -188,6 +220,8 @@ function ClientPanel({
   roomId,
   syncBatchSize,
   maxConcurrentSyncs,
+  trafficWindowMs,
+  authorLabelMap,
   detailedLogging
 }: {
   config: DemoClientConfig;
@@ -197,10 +231,17 @@ function ClientPanel({
   roomId: string;
   syncBatchSize: number;
   maxConcurrentSyncs: number;
+  trafficWindowMs: number;
+  authorLabelMap: Record<string, string>;
   detailedLogging: boolean;
 }): ReactElement {
   const runtimeRef = useRef<RuntimeRef | undefined>(undefined);
   const activeRef = useRef(true);
+  const latestMonitorRef = useRef<ChatSyncMonitorSnapshot | undefined>(undefined);
+  const latestTrafficStateRef = useRef<DemoTrafficPointInput>({
+    label: "waiting",
+    tone: "info"
+  });
   const [active, setActive] = useState(true);
   const [status, setStatus] = useState<ClientStatus>("idle");
   const [error, setError] = useState<string>();
@@ -210,8 +251,11 @@ function ClientPanel({
   const [draft, setDraft] = useState(() => `hello from ${config.label}`);
   const [sending, setSending] = useState(false);
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
+  const [trafficPoints, setTrafficPoints] = useState<DemoTrafficPoint[]>([]);
   const [heartbeat, setHeartbeat] = useState<DemoHeartbeatView>(() => createDemoHeartbeatView());
   const deferredTimeline = useDeferredValue(timeline);
+  const deferredTrafficPoints = useDeferredValue(trafficPoints);
+  const trafficPointLimit = Math.ceil(trafficWindowMs / TRAFFIC_SAMPLE_INTERVAL_MS);
 
   useEffect(() => {
     activeRef.current = active;
@@ -219,11 +263,47 @@ function ClientPanel({
   }, [active, roomId]);
 
   useEffect(() => {
+    setTrafficPoints((current) => current.slice(-Math.max(1, trafficPointLimit)));
+  }, [trafficPointLimit]);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      const latest = latestTrafficStateRef.current;
+      appendTrafficPoint(setTrafficPoints, latestMonitorRef.current, {
+        ...latest,
+        at: nowMs()
+      }, trafficPointLimit);
+      latestTrafficStateRef.current = {
+        ...latestTrafficStateRef.current,
+        label: latest.label === "waiting" ? latest.label : "flow",
+        tone: latest.label === "waiting" ? latest.tone : "info",
+        heartbeatCount: 0,
+        eventCount: 0,
+        latencyMs: (latest.latencyMs ?? 0) > 0 ? (latest.latencyMs ?? 0) * 0.82 : 0
+      };
+    }, TRAFFIC_SAMPLE_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [enabled, runKey, trafficPointLimit]);
+
+  useEffect(() => {
     if (!enabled) {
       disposeRuntime(runtimeRef.current);
       runtimeRef.current = undefined;
       setStatus("idle");
       setHeartbeat(createDemoHeartbeatView("stopped"));
+      pushTrafficState(latestTrafficStateRef, {
+        label: "stopped",
+        tone: "warn",
+        eventCount: 1
+      });
+      appendTrafficPoint(setTrafficPoints, latestMonitorRef.current, latestTrafficStateRef.current, trafficPointLimit);
       appendTimeline(setTimeline, "stopped", "사용자 요청으로 연결을 정리했습니다.", "warn");
       return;
     }
@@ -232,6 +312,12 @@ function ClientPanel({
     setError(undefined);
     setRoom(undefined);
     setMonitor(undefined);
+    setTrafficPoints([]);
+    latestMonitorRef.current = undefined;
+    latestTrafficStateRef.current = {
+      label: "waiting",
+      tone: "info"
+    };
     setStatus("connecting");
     setHeartbeat(createDemoHeartbeatView("waiting"));
 
@@ -250,13 +336,22 @@ function ClientPanel({
         setSessionLabel(snapshot.sessionId ? shortId(snapshot.sessionId) : "handshake");
         if (isDemoHeartbeatEvent(event.type)) {
           setHeartbeat(createDemoHeartbeatView(event.type, event.at));
+          pushTrafficState(latestTrafficStateRef, {
+            at: event.at,
+            label: event.type,
+            tone: eventTone(event.type),
+            heartbeatCount: 1,
+            eventCount: event.type === "heartbeat.timeout" ? 1 : 0
+          });
           if (event.type !== "heartbeat.timeout") {
             return;
           }
         }
+        pushTrafficState(latestTrafficStateRef, eventToTrafficInput(event));
         appendTimeline(setTimeline, event.type, describeSessionEvent(event), eventTone(event.type));
       },
       onMetric: (metric) => {
+        pushTrafficState(latestTrafficStateRef, metricToTrafficInput(metric));
         if (metric.name === "request.duration_ms" || metric.name === "connect.latency_ms") {
           appendTimeline(setTimeline, metric.name, `${Math.round(metric.value)}ms`, "ok");
         }
@@ -273,14 +368,32 @@ function ClientPanel({
       maxConcurrentSyncs,
       detailedLogging,
       onMonitorUpdate: (update) => {
+        latestMonitorRef.current = update.snapshot;
+        pushTrafficState(latestTrafficStateRef, {
+          at: update.at,
+          label: update.reason,
+          tone: update.metric ? "ok" : "info",
+          queueDepth: update.snapshot.queueDepth,
+          activeSyncs: update.snapshot.activeSyncs,
+          pendingOutboundMessages: update.snapshot.pendingOutboundMessages,
+          roomsNeedingSync: update.snapshot.roomsNeedingSync,
+          eventCount: update.event ? 1 : 0
+        });
         startTransition(() => {
           setMonitor(update.snapshot);
         });
       },
       onSyncEvent: (event) => {
+        pushTrafficState(latestTrafficStateRef, {
+          at: event.at,
+          label: event.type,
+          tone: syncEventTone(event.type),
+          eventCount: 1
+        });
         appendTimeline(setTimeline, event.type, describeSyncEvent(event), syncEventTone(event.type));
       },
       onSyncMetric: (metric) => {
+        pushTrafficState(latestTrafficStateRef, syncMetricToTrafficInput(metric));
         if (metric.name.startsWith("message.loop")) {
           appendTimeline(setTimeline, metric.name, `${Math.round(metric.value)}ms`, "ok");
         }
@@ -422,6 +535,8 @@ function ClientPanel({
         </small>
       </div>
 
+      <TrafficTimeline points={deferredTrafficPoints} />
+
       <label className="activeToggle">
         <input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} />
         활성 room으로 우선 동기화
@@ -445,8 +560,10 @@ function ClientPanel({
         {visibleMessages.map((item) => (
           <div className={`message message-${item.state ?? "confirmed"}`} key={`${item.serverSeq}:${item.clientMessageId}`}>
             <span>#{item.serverSeq || "..."}</span>
-            <p>{item.text}</p>
-            <small>{item.authorId.replace("user:", "")}</small>
+            <div className="messageBody">
+              <p>{item.text}</p>
+              <small>{formatAuthorName(item.authorId, authorLabelMap)}</small>
+            </div>
           </div>
         ))}
         {confirmed === 0 && pending === 0 ? <p className="empty">아직 표시된 메시지가 없습니다.</p> : null}
@@ -469,6 +586,58 @@ function StatusPill({ status }: { status: ClientStatus }): ReactElement {
   return <span className={`status status-${status}`}>{status}</span>;
 }
 
+function TrafficTimeline({ points }: { points: DemoTrafficPoint[] }): ReactElement {
+  const summary = summarizeDemoTraffic(points);
+  const queuePath = buildDemoTrafficPolyline(points, "queueDepth");
+  const syncPath = buildDemoTrafficPolyline(points, "activeSyncs");
+  const pendingPath = buildDemoTrafficPolyline(points, "pendingOutboundMessages");
+  const needsPath = buildDemoTrafficPolyline(points, "roomsNeedingSync");
+  const latencyPath = buildDemoTrafficPolyline(points, "latencyMs");
+
+  return (
+    <section className="trafficPanel" aria-label="client traffic timeline">
+      <header>
+        <div>
+          <strong>traffic timeline</strong>
+          <span>{formatDuration(summary.windowMs)} window</span>
+        </div>
+        <small>{summary.latest ? `${summary.latest.label} · ${formatClock(summary.latest.at)}` : "waiting"}</small>
+      </header>
+      <svg className="trafficChart" viewBox="0 0 320 96" role="img" aria-label="monitoring traffic chart">
+        <line className="trafficGrid" x1="10" x2="310" y1="18" y2="18" />
+        <line className="trafficGrid" x1="10" x2="310" y1="48" y2="48" />
+        <line className="trafficGrid" x1="10" x2="310" y1="78" y2="78" />
+        {points.length === 0 ? (
+          <text className="trafficEmpty" x="160" y="52" textAnchor="middle">
+            collecting metrics
+          </text>
+        ) : null}
+        <polyline className="trafficLine queue" points={queuePath} />
+        <polyline className="trafficLine sync" points={syncPath} />
+        <polyline className="trafficLine pending" points={pendingPath} />
+        <polyline className="trafficLine needs" points={needsPath} />
+        <polyline className="trafficLine latency" points={latencyPath} />
+        {points.map((point, index) => (
+          <circle
+            className={`trafficDot ${point.tone}`}
+            cx={trafficMarkerX(points, point)}
+            cy={point.heartbeatCount > 0 ? 86 : 82}
+            r={point.eventCount > 0 || point.heartbeatCount > 0 ? 2.2 : 0}
+            key={`${point.at}:${point.label}:${index}`}
+          />
+        ))}
+      </svg>
+      <div className="trafficLegend">
+        <span className="queue">queue {summary.maxQueueDepth}</span>
+        <span className="sync">sync {summary.maxActiveSyncs}</span>
+        <span className="pending">pending {summary.maxPendingOutboundMessages}</span>
+        <span className="needs">needs {summary.maxRoomsNeedingSync}</span>
+        <span className="latency">latency {Math.round(summary.maxLatencyMs)}ms</span>
+      </div>
+    </section>
+  );
+}
+
 function disposeRuntime(runtime: RuntimeRef | undefined): void {
   if (!runtime) {
     return;
@@ -479,6 +648,80 @@ function disposeRuntime(runtime: RuntimeRef | undefined): void {
   }
   runtime.sync.dispose();
   void runtime.session.disconnect();
+}
+
+function appendTrafficPoint(
+  setTrafficPoints: Dispatch<SetStateAction<DemoTrafficPoint[]>>,
+  monitor: ChatSyncMonitorSnapshot | undefined,
+  input: DemoTrafficPointInput,
+  limit: number
+): void {
+  setTrafficPoints((current) =>
+    appendDemoTrafficPoint(
+      current,
+      createDemoTrafficPoint({
+        ...monitorToTrafficInput(monitor),
+        ...input
+      }),
+      limit
+    )
+  );
+}
+
+function pushTrafficState(
+  latestTrafficStateRef: { current: DemoTrafficPointInput },
+  input: DemoTrafficPointInput
+): void {
+  latestTrafficStateRef.current = mergeTrafficInput(latestTrafficStateRef.current, input);
+}
+
+function monitorToTrafficInput(monitor: ChatSyncMonitorSnapshot | undefined): Partial<DemoTrafficPointInput> {
+  return {
+    queueDepth: monitor?.queueDepth ?? 0,
+    activeSyncs: monitor?.activeSyncs ?? 0,
+    pendingOutboundMessages: monitor?.pendingOutboundMessages ?? 0,
+    roomsNeedingSync: monitor?.roomsNeedingSync ?? 0
+  };
+}
+
+function mergeTrafficInput(base: DemoTrafficPointInput, incoming: DemoTrafficPointInput): DemoTrafficPointInput {
+  return {
+    ...base,
+    ...incoming,
+    heartbeatCount: (base.heartbeatCount ?? 0) + (incoming.heartbeatCount ?? 0),
+    eventCount: (base.eventCount ?? 0) + (incoming.eventCount ?? 0),
+    latencyMs: Math.max(base.latencyMs ?? 0, incoming.latencyMs ?? 0)
+  };
+}
+
+function eventToTrafficInput(event: SessionMonitorEvent): DemoTrafficPointInput {
+  return {
+    at: event.at,
+    label: event.type,
+    tone: eventTone(event.type),
+    eventCount: 1
+  };
+}
+
+function metricToTrafficInput(metric: SessionMetric): DemoTrafficPointInput {
+  return {
+    at: metric.at,
+    label: metric.name,
+    tone: metric.value > 0 ? "ok" : "info",
+    latencyMs: metric.name.endsWith("_ms") ? metric.value : 0,
+    eventCount: metric.name === "request.retry_count" || metric.name === "heartbeat.timeout_count" ? metric.value : 0
+  };
+}
+
+function syncMetricToTrafficInput(metric: ChatSyncMetric): DemoTrafficPointInput {
+  return {
+    at: metric.at,
+    label: metric.name,
+    tone: metric.name.includes("loop") ? "ok" : "info",
+    queueDepth: metric.name === "scheduler.queue_depth" ? metric.value : undefined,
+    activeSyncs: metric.name === "scheduler.active_syncs" ? metric.value : undefined,
+    latencyMs: metric.name.startsWith("message.loop") ? metric.value : 0
+  };
 }
 
 function appendTimeline(
@@ -521,12 +764,46 @@ function shortId(value: string): string {
   return value.length > 10 ? `${value.slice(0, 4)}...${value.slice(-4)}` : value;
 }
 
+function createAuthorLabelMap(clients: DemoClientConfig[]): Record<string, string> {
+  return Object.fromEntries(
+    clients.map((client) => [`user:${client.token}`, client.label])
+  );
+}
+
+function formatAuthorName(authorId: string, authorLabelMap: Record<string, string>): string {
+  const mapped = authorLabelMap[authorId];
+  if (mapped) {
+    return mapped;
+  }
+
+  if (authorId.startsWith("user:")) {
+    return authorId.slice("user:".length);
+  }
+
+  return authorId;
+}
+
 function formatClock(value: number): string {
   return new Intl.DateTimeFormat("ko-KR", {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit"
   }).format(value);
+}
+
+function formatDuration(value: number): string {
+  if (value < 1_000) {
+    return `${Math.round(value)}ms`;
+  }
+
+  return `${Math.round(value / 1_000)}s`;
+}
+
+function trafficMarkerX(points: DemoTrafficPoint[], point: DemoTrafficPoint): number {
+  const firstAt = points[0]?.at ?? point.at;
+  const lastAt = points.at(-1)?.at ?? firstAt;
+  const windowMs = Math.max(1, lastAt - firstAt);
+  return 10 + ((point.at - firstAt) / windowMs) * 300;
 }
 
 function describeSessionEvent(event: SessionMonitorEvent): string {

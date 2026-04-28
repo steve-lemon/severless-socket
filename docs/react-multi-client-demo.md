@@ -31,10 +31,16 @@ npm run web:dev
 - `Room ID`: 모든 클라이언트가 watch할 chat room이다.
 - `Sync batch`: 한 번의 `chat.sync.range` 요청에서 가져올 최대 항목 수다.
 - `동시 sync`: 클라이언트별 sync scheduler가 동시에 처리할 room sync 개수다.
+- `Timeline window`: traffic timeline 시간 범위를 조절한다. 최소 `10초`, 최대 `3분`을 지원한다.
 - `상세 로그`: `detailedLogging=true`로 debug 로그까지 timeline에 보여준다.
 - `활성 room으로 우선 동기화`: 해당 room을 active 상태로 두어 최신 tail sync 우선순위를 높인다.
 - `heartbeat`: 반복 이벤트를 timeline에 계속 쌓지 않고, 클라이언트별 최근 heartbeat 상태만 별도 영역에 표시한다.
+- `traffic timeline`: queue depth, active sync, pending outbound, sync 필요 room, latency를 최근 시간 흐름에 맞춰 SVG 그래프로 표시한다.
+- 차트는 이벤트마다 바로 꺾지 않고, 최신 상태를 짧은 주기로 샘플링해서 부드럽게 흐르도록 그린다.
+- 기본 타임 윈도는 `15초`이며, `250ms` 샘플링 기준 약 `60` 포인트를 먼저 보여준다.
+- 윈도를 줄이면 더 짧고 민감한 흐름을 볼 수 있고, 늘리면 더 긴 트래픽 패턴을 볼 수 있다.
 - 메시지 목록: 최신 메시지가 위쪽에 보이며, 아직 서버 순번이 없는 pending 메시지는 가장 최근 항목으로 우선 표시한다.
+- 각 메시지에는 작성자 이름이 작은 메타 텍스트로 함께 표시되며, 데모에서는 `user:valid-demo-a` 같은 내부 id를 `Aurora` 같은 연결 닉네임으로 매핑해서 보여준다.
 
 ## 코드 구조
 
@@ -48,5 +54,6 @@ npm run web:dev
 - 웹앱은 패키지 배포물의 핵심 `dist`와 분리되어 있다.
 - package subpath import를 실제 소스에 alias하므로 데모는 배포 전 최신 TypeScript 구현을 직접 사용한다.
 - 데모 UI의 timeline도 [src/core/time.ts](../src/core/time.ts)의 `nowMs()`를 사용한다.
-- 최신순 메시지 정렬과 heartbeat 상태 압축 규칙은 [src/web-demo-ui.ts](../src/web-demo-ui.ts)에 둔다.
+- 최신순 메시지 정렬, heartbeat 상태 압축, traffic timeline 좌표 계산 규칙은 [src/web-demo-ui.ts](../src/web-demo-ui.ts)에 둔다.
+- React 쪽에서는 최신 traffic 상태를 ref에 누적하고, 고정 주기 샘플링으로 차트를 흘려 보낸다.
 - 데모 기능을 늘릴 때도 클라이언트 프로토콜 로직은 `SessionClientLayer` 또는 `ChatSyncClientV2` 내부에 두고, React 컴포넌트는 상태 표시와 사용자 입력에 집중시키는 편이 좋다.
