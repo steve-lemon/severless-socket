@@ -63,6 +63,14 @@ const DEFAULT_METRIC_LISTENER = () => {};
 const DEFAULT_LOGGER = () => {};
 const DEFAULT_MONITOR_LISTENER = () => {};
 
+/**
+ * Experimental chat mirror-sync engine.
+ *
+ * `client-v2` keeps chat state as a local mirror: the server announces room
+ * heads/tails, and this scheduler decides when and how aggressively to fetch
+ * missing ranges. UI code should subscribe to snapshots instead of poking at
+ * scheduler internals.
+ */
 export class ChatSyncClientV2 {
   private readonly rooms = new Map<string, RoomState>();
   private readonly roomListeners = new Set<(snapshot: ChatRoomSnapshot) => void>();
@@ -147,6 +155,8 @@ export class ChatSyncClientV2 {
 
   onMonitorUpdate(listener: (update: ChatSyncMonitorUpdate) => void): () => void {
     this.monitorListeners.add(listener);
+    // Emit once on subscribe so React hooks can initialize state without an
+    // extra imperative `getMonitorSnapshot()` call.
     listener({
       reason: "lifecycle",
       at: nowMs(),
@@ -664,6 +674,8 @@ export class ChatSyncClientV2 {
     if (state.freshnessBudgetTimer) {
       return;
     }
+    // Background rooms are allowed to lag briefly. This is the core throttle
+    // valve that keeps active conversations responsive under load.
     const delayMs = Math.max(0, state.freshnessBudgetMs - ageMs);
     this.log("debug", "sync.deferred_by_freshness_budget", {
       reason,

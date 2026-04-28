@@ -131,11 +131,14 @@
 - 실험적이거나 확정 전인 확장은 `docs/todo.md`에 둔다.
 - 특정 주제는 별도 문서로 분리한다.
 - 문서에는 절대 경로 대신 저장소 기준 상대 경로를 사용한다.
+- npm 공개 경계는 `package.json`의 `exports`와 [npm-module-design.md](./npm-module-design.md)를 기준으로 유지한다.
+- 사용자는 내부 `dist` 파일 경로가 아니라 공개 entry point를 import해야 한다.
 
 ## 15. 현재 참조 문서
 
 - 상위 스펙: [module-spec.md](./module-spec.md)
 - 상위 요구사항: [high-level-requirements.md](./high-level-requirements.md)
+- npm 모듈 설계: [npm-module-design.md](./npm-module-design.md)
 - React 연동: [react-chat-sync.md](./react-chat-sync.md)
 - 테스트 시나리오: [test-scenarios.md](./test-scenarios.md)
 - 개선 backlog: [todo.md](./todo.md)

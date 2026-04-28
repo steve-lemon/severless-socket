@@ -1,17 +1,78 @@
 {
   "name": "serverless-socket",
   "version": "0.1.0",
-  "private": true,
-  "description": "Mock server and shared experiments for a serverless-friendly WebSocket client module.",
+  "description": "Serverless-friendly WebSocket client layers with session recovery, chunk transfer, and chat mirror sync.",
+  "license": "UNLICENSED",
   "type": "module",
-  "main": "dist/mock-server.js",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "serverless-socket-mock": "./dist/mock-server.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "import": "./dist/client/index.js"
+    },
+    "./client-v1": {
+      "types": "./dist/client-v1/index.d.ts",
+      "import": "./dist/client-v1/index.js"
+    },
+    "./client-v2": {
+      "types": "./dist/client-v2/index.d.ts",
+      "import": "./dist/client-v2/index.js"
+    },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    },
+    "./domain": {
+      "types": "./dist/domain/index.d.ts",
+      "import": "./dist/domain/index.js"
+    },
+    "./node": {
+      "types": "./dist/client/node-websocket.d.ts",
+      "import": "./dist/client/node-websocket.js"
+    },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js"
+    },
+    "./mock-server": {
+      "types": "./dist/mock-server.d.ts",
+      "import": "./dist/mock-server.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "docs",
+    "examples",
+    "README.md",
+    "!dist/**/*.spec.js",
+    "!dist/**/*.spec.d.ts",
+    "!dist/**/*.spec.js.map",
+    "!dist/**/*.spec.d.ts.map",
+    "!dist/**/browser-smoke.js",
+    "!dist/**/browser-smoke.d.ts",
+    "!dist/test-scenarios.js",
+    "!dist/test-scenarios.d.ts",
+    "!dist/verify-mock-server.js",
+    "!dist/verify-mock-server.d.ts"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "build:spec": "tsc -p tsconfig.json",
     "dev": "tsx watch src/mock-server.ts",
     "start:mock": "tsx src/mock-server.ts",
     "check": "tsc --noEmit -p tsconfig.json",
-    "spec": "node --test dist/*.spec.js dist/core/*.spec.js dist/client/*.spec.js dist/client-v2/*.spec.js",
-    "verify:mock": "node --test dist/mock-server.spec.js"
+    "spec": "npm run build:spec && node --test dist/*.spec.js dist/core/*.spec.js dist/client/*.spec.js dist/client-v2/*.spec.js",
+    "verify:mock": "npm run build:spec && node --test dist/mock-server.spec.js",
+    "prepack": "npm run build"
   },
   "engines": {
     "node": ">=18"

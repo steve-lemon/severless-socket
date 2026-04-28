@@ -39,9 +39,23 @@
 
 아직 포함되지 않은 것:
 
-- 실제 브라우저/Node 클라이언트 SDK 본체
 - 실제 클라우드 저장소 adapter 구현
 - 실제 프로덕션 서버 adapter 구현
+
+## NPM 모듈 구조
+
+공개 import 경로는 [docs/npm-module-design.md](docs/npm-module-design.md) 기준으로 관리합니다.
+
+| Entry | 용도 |
+| --- | --- |
+| `serverless-socket` | 안정 client facade |
+| `serverless-socket/client` | 현재 안정 client facade |
+| `serverless-socket/client-v1` | 세션/비즈니스 호출 기준선 |
+| `serverless-socket/client-v2` | 채팅 mirror sync 엔진 |
+| `serverless-socket/node` | Node용 WebSocket factory |
+| `serverless-socket/core` | 공통 에러/시간/저장소/packet/logger |
+| `serverless-socket/domain` | 도메인 타입 |
+| `serverless-socket/server` | mock/real 서버 adapter용 runtime |
 
 ## 프로젝트 구조
 
@@ -107,6 +121,10 @@
   프로젝트의 상위 스펙, 용어, 프로토콜, 설계 원칙
 - [docs/basic-requirements.md](docs/basic-requirements.md)
   이번 작업들에서 반복적으로 고정된 기본 요구사항 모음
+- [docs/npm-module-design.md](docs/npm-module-design.md)
+  npm entry point, export boundary, v1/v2 모듈화 기준
+- [docs/ai-reference.md](docs/ai-reference.md)
+  다른 AI 또는 자동화 에이전트가 이어서 작업할 때 참고할 작업 가이드
 - [docs/high-level-requirements.md](docs/high-level-requirements.md)
   구현 상세와 분리된 제품 수준 요구사항과 throttle 대응 재설계 방향
 - [docs/mirror-sync-design.md](docs/mirror-sync-design.md)

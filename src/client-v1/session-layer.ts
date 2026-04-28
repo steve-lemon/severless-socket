@@ -71,6 +71,14 @@ const DEFAULT_EVENT_LISTENER = () => {};
 const DEFAULT_METRIC_LISTENER = () => {};
 const DEFAULT_LOGGER = () => {};
 
+/**
+ * Stable connection/session layer used by the package root and `client-v1`.
+ *
+ * This class intentionally owns transport concerns only: WebSocket lifecycle,
+ * session init/resume, heartbeat, request correlation, chunk ack handling,
+ * duplicate message suppression, and operational callbacks. Domain APIs should
+ * wrap `invoke()` rather than duplicating these rules.
+ */
 export class SessionClientLayer {
   private readonly connectTimeoutMs: number;
   private readonly handshakeTimeoutMs: number;
@@ -167,6 +175,8 @@ export class SessionClientLayer {
         this.armHandshakeTimeout(socket, reject);
         try {
           const existingSessionId = await this.sessionStore.getSessionId();
+          // A reconnect never reuses a closed socket. It creates a new socket
+          // and asks the server to resume the logical session instead.
           const envelope: Envelope = existingSessionId
             ? {
                 type: "session.resume",
@@ -280,6 +290,8 @@ export class SessionClientLayer {
       } catch (error) {
         const normalized = toError(error);
 
+        // Retryable calls use a bounded recovery window so callers receive a
+        // deterministic final error instead of waiting behind a broken socket.
         if (!retryable || !isRecoverableInvokeError(normalized) || nowMs() >= recoveryDeadline) {
           throw this.finalizeInvokeError(action, normalized, recoveryDeadline);
         }
@@ -826,6 +838,8 @@ export class SessionClientLayer {
       }, envelope.requestId);
       return true;
     }
+    // The recent ID cache protects business hooks and retried responses from
+    // being delivered twice after reconnects or server-side retries.
     this.recentMessageIds.add(envelope.messageId);
     this.recentMessageOrder.push(envelope.messageId);
     while (this.recentMessageOrder.length > this.maxRecentMessageIds) {
