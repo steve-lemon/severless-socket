@@ -10,7 +10,8 @@
 2. [npm-module-design.md](./npm-module-design.md)
 3. [module-spec.md](./module-spec.md)
 4. [react-chat-sync.md](./react-chat-sync.md)
-5. [todo.md](./todo.md)
+5. [react-multi-client-demo.md](./react-multi-client-demo.md)
+6. [todo.md](./todo.md)
 
 이 순서는 “공통 규칙 -> npm 공개 경계 -> 상세 스펙 -> UI 연동 -> 남은 작업” 순서다.
 
@@ -58,6 +59,19 @@ npm run build
 npm run spec
 ```
 
+React 다중 클라이언트 데모 타입 체크:
+
+```bash
+npm run web:check
+```
+
+React 다중 클라이언트 데모 실행:
+
+```bash
+npm run start:mock
+npm run web:dev
+```
+
 패키지 내용 확인:
 
 ```bash
@@ -102,6 +116,7 @@ import { ServerRuntime } from "serverless-socket/server";
 - Node profile flow: [node-profile.ts](../examples/node-profile.ts)
 - React chat sync hook: [react-chat-sync.tsx](../examples/react-chat-sync.tsx)
 - Server adapter sketch: [mock-server-adapter.ts](../examples/mock-server-adapter.ts)
+- React multi-client demo app: [web/src/App.tsx](../web/src/App.tsx)
 
 ## 7. 다음 개선 후보
 
@@ -111,4 +126,3 @@ import { ServerRuntime } from "serverless-socket/server";
 - server adapter 예제를 실제 실행 가능한 integration example로 승격
 - 패킷 예산 계산 helper를 공개 API로 노출할지 결정
 - OpenTelemetry 또는 외부 logger adapter helper 추가
-

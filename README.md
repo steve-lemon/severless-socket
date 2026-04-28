@@ -35,6 +35,7 @@
 - `Profile.thumbnail` 대용량 인라인 데이터의 chunk upload + finalize 처리
 - 연결 상태와 지표를 외부에서 수집할 수 있는 monitoring callback
 - 상세 on/off가 가능한 진단 로깅과 sync scheduler 관찰 포인트
+- React 기반 다중 클라이언트 mirror sync 데모 웹앱
 - 시나리오 카탈로그와 자동 spec
 
 아직 포함되지 않은 것:
@@ -111,6 +112,11 @@
 │   ├── mock-server.ts
 │   ├── test-scenarios.spec.ts
 │   └── test-scenarios.ts
+├── web/
+│   ├── index.html
+│   └── src/
+│       ├── App.tsx
+│       └── styles.css
 ├── package.json
 └── tsconfig.json
 ```
@@ -131,6 +137,8 @@
   채팅형 데이터에 대한 mirror state + sync engine 기반 동기화 설계안
 - [docs/react-chat-sync.md](docs/react-chat-sync.md)
   `client-v2`를 React UI에 연결하는 방법, monitor snapshot 구독 패턴, 타입 설명
+- [docs/react-multi-client-demo.md](docs/react-multi-client-demo.md)
+  mock 서버에 여러 React 클라이언트를 연결해 mirror sync를 관찰하는 웹앱 실행 가이드
 - [docs/mock-server.md](docs/mock-server.md)
   mock 서버 동작, 실행법, 패킷 정책
 - [docs/conformance.md](docs/conformance.md)
@@ -165,6 +173,8 @@
   `nowMs()` 기반 공통 시간 소스와 서버 시간 오프셋 동기화 유틸
 - [src/mock-server.ts](src/mock-server.ts)
   WebSocket 기반 mock 서버 엔트리포인트
+- [web/src/App.tsx](web/src/App.tsx)
+  여러 `SessionClientLayer` / `ChatSyncClientV2` 인스턴스를 실행하는 React 데모 화면
 
 ## 저장소 계약
 
@@ -241,6 +251,15 @@ npm run start:mock
 ```bash
 npm run dev
 ```
+
+React 다중 클라이언트 데모:
+
+```bash
+npm run start:mock
+npm run web:dev
+```
+
+브라우저에서 `http://127.0.0.1:5173`으로 접속합니다.
 
 전체 spec 실행:
 

@@ -52,6 +52,9 @@
     "dist",
     "docs",
     "examples",
+    "web",
+    "vite.config.ts",
+    "tsconfig.web.json",
     "README.md",
     "!dist/**/*.spec.js",
     "!dist/**/*.spec.d.ts",
@@ -68,6 +71,9 @@
     "build": "tsc -p tsconfig.build.json",
     "build:spec": "tsc -p tsconfig.json",
     "dev": "tsx watch src/mock-server.ts",
+    "web:dev": "vite --host 127.0.0.1",
+    "web:build": "vite build",
+    "web:check": "tsc --noEmit -p tsconfig.web.json",
     "start:mock": "tsx src/mock-server.ts",
     "check": "tsc --noEmit -p tsconfig.json",
     "spec": "npm run build:spec && node --test dist/*.spec.js dist/core/*.spec.js dist/client/*.spec.js dist/client-v2/*.spec.js",
@@ -82,8 +88,14 @@
   },
   "devDependencies": {
     "@types/node": "^24.5.2",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
     "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^6.0.1",
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5",
     "tsx": "^4.20.5",
-    "typescript": "^5.9.2"
+    "typescript": "^5.9.2",
+    "vite": "^8.0.10"
   }
 }

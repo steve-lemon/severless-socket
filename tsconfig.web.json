@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "jsx": "react-jsx",
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "types": ["vite/client"],
+    "baseUrl": ".",
+    "paths": {
+      "serverless-socket": ["./src/index.ts"],
+      "serverless-socket/client": ["./src/client/index.ts"],
+      "serverless-socket/client-v1": ["./src/client-v1/index.ts"],
+      "serverless-socket/client-v2": ["./src/client-v2/index.ts"],
+      "serverless-socket/core": ["./src/core/index.ts"],
+      "serverless-socket/domain": ["./src/domain/index.ts"]
+    }
+  },
+  "include": ["web/src/**/*.ts", "web/src/**/*.tsx", "vite.config.ts"]
+}

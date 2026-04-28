@@ -2,6 +2,7 @@
 .serverless
 .serverless/
 dist/
+dist-web/
 !@types/dist/
 
 # VSCode
