@@ -5,6 +5,7 @@ import { createDefaultWebSocketFactory, createRequestId, decodeSocketData } from
 import type {
   ClientDiagnosticLog,
   ChunkUploadOptions,
+  ForceDisconnectOptions,
   HookEvent,
   InvokeOptions,
   SessionMetric,
@@ -260,6 +261,7 @@ export class SessionClientLayer {
     }
     this.snapshot = {
       ...this.snapshot,
+      connectionId: undefined,
       connected: false,
       reconnecting: false
     };
@@ -325,6 +327,29 @@ export class SessionClientLayer {
 
   getSnapshot(): SessionSnapshot {
     return { ...this.snapshot };
+  }
+
+  /**
+   * Low-level fault-injection utility for demos and tests.
+   *
+   * Unlike `disconnect()`, this closes only the current transport so the normal
+   * reconnect path can create a fresh one-time connection automatically.
+   */
+  forceCloseConnection(options: ForceDisconnectOptions = {}): boolean {
+    const socket = this.socket;
+    if (!socket) {
+      return false;
+    }
+
+    this.intentionalClose = false;
+    const code = options.code ?? 4012;
+    const reason = options.reason ?? "forced_connection_close";
+    this.log("warn", "connection.force_closed", {
+      code,
+      reason
+    });
+    socket.close(code, reason);
+    return true;
   }
 
   async uploadChunkedData(options: ChunkUploadOptions): Promise<{
@@ -648,6 +673,7 @@ export class SessionClientLayer {
     this.clearConnectionTimers();
     this.snapshot = {
       ...this.snapshot,
+      connectionId: undefined,
       connected: false,
       reconnecting: shouldReconnect
     };

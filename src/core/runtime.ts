@@ -27,6 +27,9 @@ import type {
   ConnectionState,
   DeliveryMode,
   Envelope,
+  MockFaultClosePlan,
+  MockFaultProfile,
+  MockFaultSnapshot,
   ServerConfig,
   SessionState,
   SocketAdapter,
@@ -50,6 +53,13 @@ import {
 
 interface RuntimeConnection extends ConnectionState {
   socket: SocketAdapter;
+}
+
+interface RuntimeMockFaultState {
+  outboundDelayMs: number;
+  dropNextPongCount: number;
+  dropNextTailHookCount: number;
+  closeOnNextRequest?: MockFaultClosePlan;
 }
 
 export class SessionStore {
@@ -333,6 +343,7 @@ export class ServerRuntime {
   private readonly logger: StructuredLogger;
   private readonly businessHandlers: BusinessHandler[];
   private readonly heartbeatHintProviders: HeartbeatHintProvider[];
+  private readonly mockConnectionFaults = new Map<string, RuntimeMockFaultState>();
 
   constructor(
     private readonly config: ServerConfig,
@@ -403,6 +414,7 @@ export class ServerRuntime {
     if (!connection) {
       return;
     }
+    this.mockConnectionFaults.delete(connection.connectionId);
     this.channelHub.detach(socketId);
     this.connections.delete(socketId);
     this.logger.log(
@@ -819,6 +831,13 @@ export class ServerRuntime {
     const action = asOptionalString(payload.action) ?? "echo";
     const mode = normalizeDeliveryMode(payload.mode);
     const correlationId = envelope.requestId ?? messageId;
+    if (action === "mock.fault.get" || action === "mock.fault.set" || action === "mock.fault.clear") {
+      await this.handleMockFaultControl(connection, session, action, payload, correlationId, traceId);
+      return;
+    }
+    if (this.consumeCloseOnNextRequest(connection, action, traceId)) {
+      return;
+    }
     if (mode === "ack-required") {
       this.send(connection, {
         type: "ack",
@@ -1070,6 +1089,9 @@ export class ServerRuntime {
     if (!connection.socket.isOpen) {
       return;
     }
+    if (this.shouldDropOutboundEnvelope(connection, envelope, traceId)) {
+      return;
+    }
     const packetized = packetizeEnvelope(envelope, {
       maxPacketBytes: this.config.maxPacketBytes,
       chunkPayloadBytes: this.config.chunkPayloadBytes
@@ -1085,23 +1107,35 @@ export class ServerRuntime {
       connection.socket.send(JSON.stringify(fallback));
       return;
     }
-    for (const item of packetized) {
-      const serialized = JSON.stringify(item);
-      connection.socket.send(serialized);
-      this.logger.log(
-        createLogEvent("mock-server", "outbound", "message.sent", {
-          connectionId: connection.connectionId,
-          sessionId: connection.sessionId,
-          requestId: item.requestId,
-          messageId: item.messageId,
-          traceId,
-          details: {
-            type: item.type,
-            packetBytes: byteLength(serialized)
-          }
-        })
-      );
+    const sendPackets = () => {
+      if (!connection.socket.isOpen) {
+        return;
+      }
+      for (const item of packetized) {
+        const serialized = JSON.stringify(item);
+        connection.socket.send(serialized);
+        this.logger.log(
+          createLogEvent("mock-server", "outbound", "message.sent", {
+            connectionId: connection.connectionId,
+            sessionId: connection.sessionId,
+            requestId: item.requestId,
+            messageId: item.messageId,
+            traceId,
+            details: {
+              type: item.type,
+              packetBytes: byteLength(serialized)
+            }
+          })
+        );
+      }
+    };
+    const delayMs = this.getMockFaultState(connection.connectionId)?.outboundDelayMs ?? 0;
+    if (delayMs <= 0) {
+      sendPackets();
+      return;
     }
+    const timer = setTimeout(sendPackets, delayMs);
+    timer.unref?.();
   }
 
   private sendError(connection: RuntimeConnection, requestId: string | undefined, error: SocketError): void {
@@ -1122,6 +1156,151 @@ export class ServerRuntime {
       payload: error.toPayload()
     }, traceId);
     connection.socket.close(4002, error.nameCode);
+  }
+
+  private async handleMockFaultControl(
+    connection: RuntimeConnection,
+    session: SessionState,
+    action: string,
+    payload: Record<string, unknown>,
+    correlationId: string,
+    traceId: string
+  ): Promise<void> {
+    if (action === "mock.fault.clear") {
+      this.mockConnectionFaults.delete(connection.connectionId);
+      this.send(connection, {
+        type: "response",
+        sessionId: session.sessionId,
+        requestId: correlationId,
+        messageId: `res-${randomUUID()}`,
+        timestamp: nowMs(),
+        payload: {
+          action,
+          serverTime: nowMs(),
+          contextIsStateless: true,
+          data: this.toMockFaultSnapshot(connection.connectionId)
+        }
+      }, traceId);
+      return;
+    }
+
+    if (action === "mock.fault.set") {
+      const profile = asRecord(payload.profile);
+      const current = this.toMockFaultSnapshot(connection.connectionId);
+      const nextState = this.normalizeMockFaultProfile({
+        outboundDelayMs: current.outboundDelayMs,
+        dropNextPongCount: current.dropNextPongCount,
+        dropNextTailHookCount: current.dropNextTailHookCount,
+        closeOnNextRequest: current.closeOnNextRequest,
+        ...profile
+      });
+      this.mockConnectionFaults.set(connection.connectionId, nextState);
+    }
+
+    this.send(connection, {
+      type: "response",
+      sessionId: session.sessionId,
+      requestId: correlationId,
+      messageId: `res-${randomUUID()}`,
+      timestamp: nowMs(),
+      payload: {
+        action,
+        serverTime: nowMs(),
+        contextIsStateless: true,
+        data: this.toMockFaultSnapshot(connection.connectionId)
+      }
+    }, traceId);
+  }
+
+  private consumeCloseOnNextRequest(connection: RuntimeConnection, action: string, traceId: string): boolean {
+    const state = this.getMockFaultState(connection.connectionId);
+    if (!state?.closeOnNextRequest) {
+      return false;
+    }
+    const closePlan = state.closeOnNextRequest;
+    state.closeOnNextRequest = undefined;
+    this.logger.log(
+      createLogEvent("mock-server", "decision", "fault.close_on_next_request", {
+        connectionId: connection.connectionId,
+        sessionId: connection.sessionId,
+        traceId,
+        details: {
+          action,
+          code: closePlan.code ?? 4013,
+          reason: closePlan.reason ?? "mock_fault_close_on_next_request"
+        }
+      })
+    );
+    connection.socket.close(closePlan.code ?? 4013, closePlan.reason ?? "mock_fault_close_on_next_request");
+    return true;
+  }
+
+  private shouldDropOutboundEnvelope(connection: RuntimeConnection, envelope: Envelope, traceId?: string): boolean {
+    const state = this.getMockFaultState(connection.connectionId);
+    if (!state) {
+      return false;
+    }
+    if (envelope.type === "pong" && state.dropNextPongCount > 0) {
+      state.dropNextPongCount -= 1;
+      this.logger.log(
+        createLogEvent("mock-server", "decision", "fault.drop_pong", {
+          connectionId: connection.connectionId,
+          sessionId: connection.sessionId,
+          requestId: envelope.requestId,
+          messageId: envelope.messageId,
+          traceId
+        })
+      );
+      return true;
+    }
+    if (
+      envelope.type === "business.hook" &&
+      asOptionalString(asRecord(envelope.payload).hook) === "chat.tail.updated" &&
+      state.dropNextTailHookCount > 0
+    ) {
+      state.dropNextTailHookCount -= 1;
+      this.logger.log(
+        createLogEvent("mock-server", "decision", "fault.drop_tail_hook", {
+          connectionId: connection.connectionId,
+          sessionId: connection.sessionId,
+          requestId: envelope.requestId,
+          messageId: envelope.messageId,
+          traceId
+        })
+      );
+      return true;
+    }
+    return false;
+  }
+
+  private getMockFaultState(connectionId: string): RuntimeMockFaultState | undefined {
+    return this.mockConnectionFaults.get(connectionId);
+  }
+
+  private normalizeMockFaultProfile(profile: Record<string, unknown>): RuntimeMockFaultState {
+    const closeOnNextRequestRecord = asRecord(profile.closeOnNextRequest);
+    return {
+      outboundDelayMs: Math.max(0, asNumber(profile.outboundDelayMs) ?? 0),
+      dropNextPongCount: Math.max(0, asNumber(profile.dropNextPongCount) ?? 0),
+      dropNextTailHookCount: Math.max(0, asNumber(profile.dropNextTailHookCount) ?? 0),
+      closeOnNextRequest: closeOnNextRequestRecord
+        ? {
+            code: asNumber(closeOnNextRequestRecord.code),
+            reason: asOptionalString(closeOnNextRequestRecord.reason)
+          }
+        : undefined
+    };
+  }
+
+  private toMockFaultSnapshot(connectionId: string): MockFaultSnapshot {
+    const state = this.getMockFaultState(connectionId);
+    return {
+      connectionId,
+      outboundDelayMs: state?.outboundDelayMs ?? 0,
+      dropNextPongCount: state?.dropNextPongCount ?? 0,
+      dropNextTailHookCount: state?.dropNextTailHookCount ?? 0,
+      closeOnNextRequest: state?.closeOnNextRequest
+    };
   }
 }
 

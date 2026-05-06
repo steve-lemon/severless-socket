@@ -139,6 +139,8 @@
   `client-v2`를 React UI에 연결하는 방법, monitor snapshot 구독 패턴, 타입 설명
 - [docs/react-multi-client-demo.md](docs/react-multi-client-demo.md)
   mock 서버에 여러 React 클라이언트를 연결해 mirror sync를 관찰하는 웹앱 실행 가이드
+- [docs/network-fault-injection.md](docs/network-fault-injection.md)
+  mock 서버 기반 네트워크 장애 주입 도구와 실험 방법
 - [docs/mock-server.md](docs/mock-server.md)
   mock 서버 동작, 실행법, 패킷 정책
 - [docs/conformance.md](docs/conformance.md)

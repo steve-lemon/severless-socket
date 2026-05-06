@@ -48,6 +48,11 @@ export interface ChunkUploadOptions {
   parallel?: boolean;
 }
 
+export interface ForceDisconnectOptions {
+  code?: number;
+  reason?: string;
+}
+
 export interface SessionMonitorEvent {
   type:
     | "connect.started"

@@ -12,6 +12,7 @@ export {
   decodeSocketData
 } from "./client/runtime.js";
 export { SessionClientLayer } from "./client/session-layer.js";
+export { MockFaultClient } from "./client/mock-faults.js";
 export type {
   ClientDiagnosticLog,
   ClientLogLevel,
@@ -27,6 +28,7 @@ export type {
   SessionSnapshot,
   WebSocketLike
 } from "./client/types.js";
+export type { MockFaultClosePlan, MockFaultProfile, MockFaultSnapshot } from "./client/mock-faults.js";
 export { SOCKET_ERROR_CODE_TABLE } from "./core/error-codes.js";
 export type { SocketErrorCode, SocketErrorCodeSpec } from "./core/error-codes.js";
 export {

@@ -91,6 +91,23 @@ ws://127.0.0.1:8787/ws
 MOCK_IDLE_TIMEOUT_MS=15000 MOCK_SESSION_LIFETIME_MS=60000 MOCK_MAX_PACKET_BYTES=8192 npm run start:mock
 ```
 
+## 네트워크 장애 주입
+
+mock 서버는 connection scope 기준의 저수준 fault 주입 액션을 지원한다.
+
+- `mock.fault.get`
+- `mock.fault.set`
+- `mock.fault.clear`
+
+현재 지원 fault:
+
+- `outboundDelayMs`
+- `dropNextPongCount`
+- `dropNextTailHookCount`
+- `closeOnNextRequest`
+
+자세한 사용 예시는 [network-fault-injection.md](./network-fault-injection.md) 참고.
+
 ## 패킷 정책
 
 - 최대 패킷 크기는 기본 `4096 bytes`다.

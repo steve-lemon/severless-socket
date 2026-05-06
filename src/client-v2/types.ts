@@ -11,6 +11,9 @@ export interface SyncTransportClient {
 
 export interface ChatSyncItem extends ChatMessage {
   state: ChatItemState;
+  sentAtMs?: number;
+  receivedAtMs?: number;
+  deliveryGapMs?: number;
 }
 
 export interface ChatRoomSnapshot {

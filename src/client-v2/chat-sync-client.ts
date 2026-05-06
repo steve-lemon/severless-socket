@@ -48,6 +48,10 @@ interface RoomState {
   >;
 }
 
+interface ApplyConfirmedItemOptions {
+  recordLiveReceiveTiming?: boolean;
+}
+
 const DEFAULT_PRIORITY: SyncPriority = 1;
 const DEFAULT_SYNC_BATCH_SIZE = 50;
 const DEFAULT_INITIAL_SYNC_BACKOFF_MS = 100;
@@ -280,6 +284,7 @@ export class ChatSyncClientV2 {
       authorId: "self",
       text,
       createdAt: nowMs(),
+      sentAtMs: startedAt,
       state: "pending"
     };
     state.outboundLoopMetrics.set(clientMessageId, { startedAt });
@@ -308,6 +313,12 @@ export class ChatSyncClientV2 {
       clientMessageId,
       serverSeq: confirmed.serverSeq
     }, roomId);
+    // Direct send confirmations can leap ahead of older missing items. When
+    // that happens we immediately schedule a backfill sync so UI mirrors stop
+    // showing sparse message lists with mid-sequence gaps.
+    if (state.appliedLatestSeq < state.knownLatestSeq) {
+      this.requestSync(state, "has-more");
+    }
     this.emitRoomSnapshot(state);
     this.emitMonitorUpdate("room-state", roomId);
     this.captureOutboundVisibility(state, clientMessageId, "confirmed");
@@ -562,8 +573,11 @@ export class ChatSyncClientV2 {
       state.syncBackoffUntil = undefined;
       state.lastSyncedAt = nowMs();
       state.currentBatchSize = Math.min(this.syncBatchSize, state.currentBatchSize + Math.max(1, Math.floor(this.syncBatchSize / 4)));
+      const recordLiveReceiveTiming = state.latestObservedAt !== undefined;
       for (const item of response.items) {
-        this.applyConfirmedItem(state, item);
+        this.applyConfirmedItem(state, item, {
+          recordLiveReceiveTiming
+        });
       }
       if (state.appliedLatestSeq >= state.knownLatestSeq) {
         state.hasFreshTailPriority = false;
@@ -622,12 +636,42 @@ export class ChatSyncClientV2 {
     }
   }
 
-  private applyConfirmedItem(state: RoomState, item: ChatMessage): ChatSyncItem {
+  private applyConfirmedItem(
+    state: RoomState,
+    item: ChatMessage,
+    options: ApplyConfirmedItemOptions = {}
+  ): ChatSyncItem {
+    const pending = state.pendingItems.get(item.clientMessageId);
     state.pendingItems.delete(item.clientMessageId);
-    const nextItem: ChatSyncItem = {
-      ...item,
-      state: "confirmed"
-    };
+    let nextItem: ChatSyncItem;
+
+    if (pending?.sentAtMs !== undefined) {
+      const receivedAtMs = nowMs();
+      const sentAtMs = pending.sentAtMs;
+      nextItem = {
+        ...item,
+        sentAtMs,
+        receivedAtMs,
+        deliveryGapMs: Math.max(0, receivedAtMs - sentAtMs),
+        state: "confirmed"
+      };
+    } else if (options.recordLiveReceiveTiming) {
+      const receivedAtMs = nowMs();
+      const sentAtMs = item.createdAt;
+      nextItem = {
+        ...item,
+        sentAtMs,
+        receivedAtMs,
+        deliveryGapMs: Math.max(0, receivedAtMs - sentAtMs),
+        state: "confirmed"
+      };
+    } else {
+      nextItem = {
+        ...item,
+        state: "confirmed"
+      };
+    }
+
     state.confirmedItems.set(item.serverSeq, nextItem);
     while (state.confirmedItems.has(state.appliedLatestSeq + 1)) {
       state.appliedLatestSeq += 1;

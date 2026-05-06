@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG } from "../core/config.js";
 import { ServerRuntime } from "../core/runtime.js";
 import type { ComparableLogEvent, ServerConfig, SocketAdapter } from "../core/types.js";
 import type { Profile } from "../domain/profile.js";
+import { MockFaultClient } from "./mock-faults.js";
 import { ProfileServiceClient } from "./profile-client.js";
 import { SessionClientLayer } from "./session-layer.js";
 import type { WebSocketLike } from "./types.js";
@@ -93,6 +94,81 @@ test("profile client uploads oversized thumbnail data by chunk and finalizes it 
   assert.equal(loaded.thumbnail?.data, thumbnailData);
   assert.deepEqual(loaded.thumbnail?.receivedFiles, updated.thumbnail?.receivedFiles);
   assert.ok(harness.sentByClient.some((payload) => payload.type === "chunk.send"));
+
+  await sessionLayer.disconnect();
+});
+
+test("mock fault utility can set, inspect, and clear connection-scoped fault profiles", async () => {
+  const harness = createHarness();
+  const sessionLayer = new SessionClientLayer({
+    url: "ws://loopback",
+    authToken: "valid-test-token",
+    webSocketFactory: harness.createWebSocketFactory()
+  });
+  const faults = new MockFaultClient(sessionLayer);
+
+  await sessionLayer.connect();
+
+  const initial = await faults.get();
+  assert.equal(initial.outboundDelayMs, 0);
+  assert.equal(initial.dropNextPongCount, 0);
+  assert.equal(initial.dropNextTailHookCount, 0);
+
+  const updated = await faults.set({
+    outboundDelayMs: 120,
+    dropNextPongCount: 1,
+    dropNextTailHookCount: 2,
+    closeOnNextRequest: {
+      code: 4017,
+      reason: "fault_close"
+    }
+  });
+  assert.equal(updated.outboundDelayMs, 120);
+  assert.equal(updated.dropNextPongCount, 1);
+  assert.equal(updated.dropNextTailHookCount, 2);
+  assert.equal(updated.closeOnNextRequest?.code, 4017);
+  assert.equal(updated.closeOnNextRequest?.reason, "fault_close");
+
+  const cleared = await faults.clear();
+  assert.equal(cleared.outboundDelayMs, 0);
+  assert.equal(cleared.dropNextPongCount, 0);
+  assert.equal(cleared.dropNextTailHookCount, 0);
+  assert.equal(cleared.closeOnNextRequest, undefined);
+
+  await sessionLayer.disconnect();
+});
+
+test("mock fault utility can force-close the next business request on the active connection", async () => {
+  const harness = createHarness();
+  const sessionLayer = new SessionClientLayer({
+    url: "ws://loopback",
+    authToken: "valid-test-token",
+    reconnect: false,
+    requestTimeoutMs: 200,
+    webSocketFactory: harness.createWebSocketFactory()
+  });
+  const faults = new MockFaultClient(sessionLayer);
+
+  await sessionLayer.connect();
+  await faults.set({
+    closeOnNextRequest: {
+      code: 4018,
+      reason: "fault_next_request_close"
+    }
+  });
+
+  await assert.rejects(
+    sessionLayer.invoke("echo", {
+      action: "echo",
+      data: "will-close"
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^409 CONNECTION_CLOSED - /);
+      return true;
+    }
+  );
+  assert.equal(sessionLayer.getSnapshot().connected, false);
 
   await sessionLayer.disconnect();
 });

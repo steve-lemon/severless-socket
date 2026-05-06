@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import {
+  MockFaultClient,
   SessionClientLayer,
   type ClientDiagnosticLog,
   type SessionMetric,
@@ -21,6 +22,7 @@ import {
   ChatSyncClientV2,
   type ChatRoomSnapshot,
   type ChatSyncEvent,
+  type ChatSyncItem,
   type ChatSyncMetric,
   type ChatSyncMonitorSnapshot,
   type SyncPriority
@@ -28,6 +30,8 @@ import {
 import { nowMs } from "../../src/core/time.js";
 import {
   appendDemoTrafficPoint,
+  appendDemoTrafficTransitionMarker,
+  buildDemoTrafficTransitionLayouts,
   buildDemoTrafficPolyline,
   createDemoHeartbeatView,
   createDemoTrafficPoint,
@@ -40,7 +44,7 @@ import {
   type DemoTrafficPointInput
 } from "../../src/web-demo-ui.js";
 
-type ClientStatus = "idle" | "connecting" | "watching" | "connected" | "error";
+type ClientStatus = "idle" | "connecting" | "watching" | "connected" | "reconnecting" | "error";
 
 interface DemoClientConfig {
   id: string;
@@ -246,13 +250,20 @@ function ClientPanel({
   const [status, setStatus] = useState<ClientStatus>("idle");
   const [error, setError] = useState<string>();
   const [sessionLabel, setSessionLabel] = useState("no-session");
+  const [connectionLabel, setConnectionLabel] = useState("conn pending");
   const [room, setRoom] = useState<ChatRoomSnapshot>();
   const [monitor, setMonitor] = useState<ChatSyncMonitorSnapshot>();
   const [draft, setDraft] = useState(() => `hello from ${config.label}`);
   const [sending, setSending] = useState(false);
+  const [faultDelayMs, setFaultDelayMs] = useState(250);
+  const [faultSummary, setFaultSummary] = useState("fault idle");
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [trafficPoints, setTrafficPoints] = useState<DemoTrafficPoint[]>([]);
+  const [trafficTransitions, setTrafficTransitions] = useState<
+    Array<{ at: number; label: string; tone: "connected" | "disconnected" }>
+  >([]);
   const [heartbeat, setHeartbeat] = useState<DemoHeartbeatView>(() => createDemoHeartbeatView());
+  const [currentTimeMs, setCurrentTimeMs] = useState(() => nowMs());
   const deferredTimeline = useDeferredValue(timeline);
   const deferredTrafficPoints = useDeferredValue(trafficPoints);
   const trafficPointLimit = Math.ceil(trafficWindowMs / TRAFFIC_SAMPLE_INTERVAL_MS);
@@ -264,7 +275,18 @@ function ClientPanel({
 
   useEffect(() => {
     setTrafficPoints((current) => current.slice(-Math.max(1, trafficPointLimit)));
+    setTrafficTransitions((current) => current.slice(-Math.max(1, trafficPointLimit)));
   }, [trafficPointLimit]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCurrentTimeMs(nowMs());
+    }, 1_000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!enabled) {
@@ -312,7 +334,10 @@ function ClientPanel({
     setError(undefined);
     setRoom(undefined);
     setMonitor(undefined);
+    setConnectionLabel("conn pending");
     setTrafficPoints([]);
+    setTrafficTransitions([]);
+    setFaultSummary("fault idle");
     latestMonitorRef.current = undefined;
     latestTrafficStateRef.current = {
       label: "waiting",
@@ -334,6 +359,27 @@ function ClientPanel({
       onEvent: (event) => {
         const snapshot = session.getSnapshot();
         setSessionLabel(snapshot.sessionId ? shortId(snapshot.sessionId) : "handshake");
+        setConnectionLabel(snapshot.connectionId ? `conn ${shortId(snapshot.connectionId)}` : "conn opening");
+        if (event.type === "connect.started") {
+          setStatus(snapshot.connected ? "reconnecting" : "connecting");
+        } else if (event.type === "connection.closed" && event.details?.reconnecting) {
+          setStatus("reconnecting");
+        } else if (event.type === "handshake.succeeded") {
+          setStatus("connected");
+        }
+        if (event.type === "connection.closed" || event.type === "connect.succeeded") {
+          setTrafficTransitions((current) =>
+            appendDemoTrafficTransitionMarker(
+              current,
+              {
+                at: event.at,
+                label: event.type,
+                tone: event.type === "connection.closed" ? "disconnected" : "connected"
+              },
+              trafficPointLimit
+            )
+          );
+        }
         if (isDemoHeartbeatEvent(event.type)) {
           setHeartbeat(createDemoHeartbeatView(event.type, event.at));
           pushTrafficState(latestTrafficStateRef, {
@@ -487,6 +533,50 @@ function ClientPanel({
     }
   }
 
+  function forceCloseConnection(): void {
+    if (!runtimeRef.current) {
+      return;
+    }
+    const closed = runtimeRef.current.session.forceCloseConnection({
+      reason: "demo_force_close"
+    });
+    if (!closed) {
+      appendTimeline(setTimeline, "connection.force_close.skipped", "현재 닫을 활성 연결이 없습니다.", "warn");
+      return;
+    }
+    appendTimeline(setTimeline, "connection.force_close", "현재 연결을 강제로 종료하고 자동 재연결을 관찰합니다.", "warn");
+    setStatus("reconnecting");
+  }
+
+  async function updateFaultProfile(
+    updater: (faults: MockFaultClient) => Promise<{
+      outboundDelayMs: number;
+      dropNextPongCount: number;
+      dropNextTailHookCount: number;
+      closeOnNextRequest?: { code?: number; reason?: string };
+    }>
+  ): Promise<void> {
+    if (!runtimeRef.current) {
+      return;
+    }
+    try {
+      const faults = new MockFaultClient(runtimeRef.current.session);
+      const snapshot = await updater(faults);
+      const summary = [
+        `delay ${snapshot.outboundDelayMs}ms`,
+        `pong-drop ${snapshot.dropNextPongCount}`,
+        `tail-drop ${snapshot.dropNextTailHookCount}`,
+        snapshot.closeOnNextRequest ? "next-close armed" : "next-close clear"
+      ].join(" · ");
+      setFaultSummary(summary);
+      appendTimeline(setTimeline, "mock.fault.updated", summary, "warn");
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught);
+      setError(message);
+      appendTimeline(setTimeline, "mock.fault.failed", message, "error");
+    }
+  }
+
   const confirmed = room?.items.filter((item) => item.state === "confirmed").length ?? 0;
   const pending = room?.items.filter((item) => item.state === "pending").length ?? 0;
   const visibleMessages = latestFirstChatItems(room?.items ?? []);
@@ -504,7 +594,10 @@ function ClientPanel({
       <dl className="stats">
         <div>
           <dt>session</dt>
-          <dd>{sessionLabel}</dd>
+          <dd>
+            {sessionLabel}
+            <small>{connectionLabel}</small>
+          </dd>
         </div>
         <div>
           <dt>latest</dt>
@@ -535,12 +628,71 @@ function ClientPanel({
         </small>
       </div>
 
-      <TrafficTimeline points={deferredTrafficPoints} />
+      <TrafficTimeline points={deferredTrafficPoints} transitions={trafficTransitions} />
 
       <label className="activeToggle">
         <input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} />
         활성 room으로 우선 동기화
       </label>
+
+      <div className="utilityLine">
+        <button type="button" className="ghostWarn" onClick={forceCloseConnection} disabled={status === "idle" || status === "connecting"}>
+          연결 강제 종료
+        </button>
+        <small>현재 connection만 종료하고 자동 재연결 및 이후 sync 복구를 확인합니다.</small>
+      </div>
+
+      <div className="faultPanel">
+        <div className="faultControls">
+          <label>
+            delay
+            <input
+              type="number"
+              min="0"
+              step="50"
+              value={faultDelayMs}
+              onChange={(event) => setFaultDelayMs(Number(event.target.value))}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() =>
+              void updateFaultProfile((faults) =>
+                faults.set({
+                  outboundDelayMs: Math.max(0, faultDelayMs)
+                })
+              )
+            }
+          >
+            지연 적용
+          </button>
+          <button type="button" onClick={() => void updateFaultProfile((faults) => faults.set({ dropNextPongCount: 1 }))}>
+            pong 1회 누락
+          </button>
+          <button type="button" onClick={() => void updateFaultProfile((faults) => faults.set({ dropNextTailHookCount: 1 }))}>
+            tail hook 1회 누락
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void updateFaultProfile((faults) =>
+                faults.set({
+                  closeOnNextRequest: {
+                    code: 4018,
+                    reason: "demo_fault_next_request_close"
+                  }
+                })
+              )
+            }
+          >
+            다음 요청 강제 close
+          </button>
+          <button type="button" onClick={() => void updateFaultProfile((faults) => faults.clear())}>
+            fault 초기화
+          </button>
+        </div>
+        <small>{faultSummary}</small>
+      </div>
 
       <form className="sendLine" onSubmit={sendMessage}>
         <input
@@ -562,7 +714,11 @@ function ClientPanel({
             <span>#{item.serverSeq || "..."}</span>
             <div className="messageBody">
               <p>{item.text}</p>
-              <small>{formatAuthorName(item.authorId, authorLabelMap)}</small>
+              <small>
+                {formatAuthorName(item.authorId, authorLabelMap)}
+                {" · "}
+                {formatMessageTiming(item, currentTimeMs)}
+              </small>
             </div>
           </div>
         ))}
@@ -586,8 +742,15 @@ function StatusPill({ status }: { status: ClientStatus }): ReactElement {
   return <span className={`status status-${status}`}>{status}</span>;
 }
 
-function TrafficTimeline({ points }: { points: DemoTrafficPoint[] }): ReactElement {
+function TrafficTimeline({
+  points,
+  transitions
+}: {
+  points: DemoTrafficPoint[];
+  transitions: Array<{ at: number; label: string; tone: "connected" | "disconnected" }>;
+}): ReactElement {
   const summary = summarizeDemoTraffic(points);
+  const transitionLayouts = buildDemoTrafficTransitionLayouts(transitions, points);
   const queuePath = buildDemoTrafficPolyline(points, "queueDepth");
   const syncPath = buildDemoTrafficPolyline(points, "activeSyncs");
   const pendingPath = buildDemoTrafficPolyline(points, "pendingOutboundMessages");
@@ -612,6 +775,16 @@ function TrafficTimeline({ points }: { points: DemoTrafficPoint[] }): ReactEleme
             collecting metrics
           </text>
         ) : null}
+        {transitionLayouts.map((marker, index) => (
+          <line
+            className={`trafficTransition ${marker.tone}`}
+            x1={marker.x}
+            x2={marker.x}
+            y1="10"
+            y2="86"
+            key={`${marker.label}:${marker.x}:${index}`}
+          />
+        ))}
         <polyline className="trafficLine queue" points={queuePath} />
         <polyline className="trafficLine sync" points={syncPath} />
         <polyline className="trafficLine pending" points={pendingPath} />
@@ -783,12 +956,45 @@ function formatAuthorName(authorId: string, authorLabelMap: Record<string, strin
   return authorId;
 }
 
+function formatMessageTiming(item: ChatSyncItem, currentTimeMs: number): string {
+  const sentAtMs = item.sentAtMs ?? item.createdAt;
+  const relativeTime = formatRelativeTime(sentAtMs, currentTimeMs);
+  if (item.sentAtMs === undefined || item.receivedAtMs === undefined) {
+    return relativeTime;
+  }
+
+  const deliveryGapMs = item.deliveryGapMs ?? Math.max(0, item.receivedAtMs - sentAtMs);
+  return `${relativeTime} · +${Math.round(deliveryGapMs)}ms`;
+}
+
 function formatClock(value: number): string {
   return new Intl.DateTimeFormat("ko-KR", {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit"
   }).format(value);
+}
+
+function formatRelativeTime(value: number, currentTimeMs: number): string {
+  const diffMs = Math.max(0, currentTimeMs - value);
+  const diffSeconds = Math.floor(diffMs / 1_000);
+
+  if (diffSeconds < 60) {
+    return `${Math.max(1, diffSeconds)}초 전`;
+  }
+
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) {
+    return `${diffMinutes}분 전`;
+  }
+
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) {
+    return `${diffHours}시간 전`;
+  }
+
+  const diffDays = Math.floor(diffHours / 24);
+  return `${diffDays}일 전`;
 }
 
 function formatDuration(value: number): string {

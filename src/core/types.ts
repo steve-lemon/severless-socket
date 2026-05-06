@@ -105,3 +105,23 @@ export interface SocketAdapter {
   send(payload: string): void;
   close(code: number, reason: string): void;
 }
+
+export interface MockFaultClosePlan {
+  code?: number;
+  reason?: string;
+}
+
+export interface MockFaultProfile {
+  outboundDelayMs?: number;
+  dropNextPongCount?: number;
+  dropNextTailHookCount?: number;
+  closeOnNextRequest?: MockFaultClosePlan;
+}
+
+export interface MockFaultSnapshot {
+  connectionId: string;
+  outboundDelayMs: number;
+  dropNextPongCount: number;
+  dropNextTailHookCount: number;
+  closeOnNextRequest?: MockFaultClosePlan;
+}

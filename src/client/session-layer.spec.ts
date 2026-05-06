@@ -183,6 +183,52 @@ test("session layer resumes the previous session on reconnect with a new connect
   await layer.disconnect();
 });
 
+test("session layer can force-close the active connection and reconnect with a new connection id", async () => {
+  const sockets = [new FakeWebSocket(), new FakeWebSocket()];
+  let socketIndex = 0;
+  const layer = new SessionClientLayer({
+    url: "ws://fake",
+    authToken: "token",
+    webSocketFactory: () => sockets[socketIndex++] as FakeWebSocket
+  });
+
+  const firstConnect = layer.connect();
+  sockets[0].open();
+  sockets[0].message({
+    type: "server.ready",
+    messageId: "ready-1",
+    payload: { connectionId: "conn-1", serverTime: 1000 }
+  });
+  sockets[0].message({
+    type: "session.created",
+    sessionId: "sess-1",
+    messageId: "sess-created-1",
+    payload: { sessionId: "sess-1", resumed: false, expiresInMs: 1_000, serverTime: 1001 }
+  });
+  await firstConnect;
+
+  assert.equal(layer.forceCloseConnection({ reason: "demo_force_close" }), true);
+  await waitUntil(() => sockets[0].closes.some((entry) => entry.reason === "demo_force_close"));
+
+  sockets[1].open();
+  sockets[1].message({
+    type: "server.ready",
+    messageId: "ready-2",
+    payload: { connectionId: "conn-2", serverTime: 2000 }
+  });
+  sockets[1].message({
+    type: "session.resumed",
+    sessionId: "sess-1",
+    messageId: "sess-resumed-1",
+    payload: { sessionId: "sess-1", resumed: true, expiresInMs: 1_000, serverTime: 2001 }
+  });
+
+  await waitUntil(() => layer.getSnapshot().connectionId === "conn-2");
+  assert.equal(layer.getSnapshot().sessionId, "sess-1");
+  assert.equal(layer.getSnapshot().connected, true);
+  await layer.disconnect();
+});
+
 test("session layer closes stale connections when pong is missing", async () => {
   const socket = new FakeWebSocket();
   const layer = new SessionClientLayer({

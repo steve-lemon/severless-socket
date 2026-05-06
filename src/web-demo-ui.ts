@@ -56,6 +56,18 @@ export interface DemoTrafficSummary {
   totalEvents: number;
 }
 
+export interface DemoTrafficTransitionMarker {
+  at: number;
+  label: string;
+  tone: "connected" | "disconnected";
+}
+
+export interface DemoTrafficTransitionLayout {
+  x: number;
+  label: string;
+  tone: "connected" | "disconnected";
+}
+
 export function isDemoHeartbeatEvent(type: string): type is Extract<DemoHeartbeatState, `heartbeat.${string}`> {
   return type === "heartbeat.sent" || type === "heartbeat.timeout";
 }
@@ -177,6 +189,38 @@ export function buildDemoTrafficPolyline(
       return `${roundChartPoint(x)},${roundChartPoint(y)}`;
     })
     .join(" ");
+}
+
+export function appendDemoTrafficTransitionMarker(
+  markers: DemoTrafficTransitionMarker[],
+  marker: DemoTrafficTransitionMarker,
+  limit: number = 80
+): DemoTrafficTransitionMarker[] {
+  return [...markers, marker].slice(-Math.max(1, limit));
+}
+
+export function buildDemoTrafficTransitionLayouts(
+  markers: DemoTrafficTransitionMarker[],
+  points: DemoTrafficPoint[],
+  width: number = 320,
+  _height: number = 96,
+  padding: number = 10
+): DemoTrafficTransitionLayout[] {
+  if (points.length === 0 || markers.length === 0) {
+    return [];
+  }
+
+  const firstAt = points[0]?.at ?? 0;
+  const lastAt = points.at(-1)?.at ?? firstAt;
+  const windowMs = Math.max(1, lastAt - firstAt);
+  const graphWidth = Math.max(1, width - padding * 2);
+
+  return markers
+    .filter((marker) => marker.at >= firstAt && marker.at <= lastAt)
+    .map((marker) => ({
+      ...marker,
+      x: roundChartPoint(padding + ((marker.at - firstAt) / windowMs) * graphWidth)
+    }));
 }
 
 function maxSeries(points: DemoTrafficPoint[], series: DemoTrafficSeries): number {

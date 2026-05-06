@@ -51,6 +51,9 @@ test("chat sync client mirrors ordered room items across sessions using tail upd
     snapshotB.items.map((item) => item.serverSeq),
     [1, 2]
   );
+  assert.ok((snapshotB.items[0]?.sentAtMs ?? 0) > 0);
+  assert.ok((snapshotB.items[0]?.receivedAtMs ?? 0) >= (snapshotB.items[0]?.sentAtMs ?? 0));
+  assert.ok((snapshotB.items[0]?.deliveryGapMs ?? -1) >= 0);
   assert.ok(
     harness.sentByClient.some(
       (envelope) => envelope.type === "request" && envelope.payload.action === "chat.sync.range"
@@ -96,6 +99,11 @@ test("chat sync client can recover sync needs from heartbeat room head hints whe
     return snapshot?.appliedLatestSeq === 1;
   }, 2_000);
 
+  const snapshotB = clientB.getRoomSnapshot("room-hint");
+  assert.ok(snapshotB);
+  assert.ok((snapshotB.items[0]?.sentAtMs ?? 0) > 0);
+  assert.ok((snapshotB.items[0]?.receivedAtMs ?? 0) >= (snapshotB.items[0]?.sentAtMs ?? 0));
+  assert.ok((snapshotB.items[0]?.deliveryGapMs ?? -1) >= 0);
   assert.ok(syncEvents.some((event) => event.type === "sync.head_hint_applied" && event.roomId === "room-hint"));
   assert.ok(
     harness.sentByClient.some(
@@ -137,6 +145,53 @@ test("chat sync client reconciles optimistic items by clientMessageId", async ()
   assert.equal(latestSnapshot.items.filter((item) => item.state === "pending").length, 0);
   assert.equal(latestSnapshot.items.filter((item) => item.state === "confirmed").length, 1);
   assert.equal(latestSnapshot.items[0]?.clientMessageId, confirmed.clientMessageId);
+  assert.ok((latestSnapshot.items[0]?.sentAtMs ?? 0) > 0);
+  assert.ok((latestSnapshot.items[0]?.receivedAtMs ?? 0) >= (latestSnapshot.items[0]?.sentAtMs ?? 0));
+  assert.ok((latestSnapshot.items[0]?.deliveryGapMs ?? -1) >= 0);
+
+  client.dispose();
+});
+
+test("chat sync client does not stamp live delivery timing onto initial synced history", async () => {
+  const transport = new FakeSyncTransport();
+  transport.setWatchLatestSeq("room-history", 2);
+  const client = new ChatSyncClientV2(transport);
+
+  await client.watchRoom("room-history");
+  await waitUntil(() => client.getRoomSnapshot("room-history")?.appliedLatestSeq === 2, 1_000);
+
+  const snapshot = client.getRoomSnapshot("room-history");
+  assert.ok(snapshot);
+  assert.equal(snapshot.items[0]?.state, "confirmed");
+  assert.equal(snapshot.items[0]?.sentAtMs, undefined);
+  assert.equal(snapshot.items[0]?.receivedAtMs, undefined);
+  assert.equal(snapshot.items[0]?.deliveryGapMs, undefined);
+
+  client.dispose();
+});
+
+test("chat sync sender backfills missing earlier sequence items after a newer direct confirmation", async () => {
+  const transport = new FakeSyncTransport();
+  transport.setWatchLatestSeq("room-gap", 1);
+  const client = new ChatSyncClientV2(transport);
+
+  await client.watchRoom("room-gap");
+  await waitUntil(() => client.getRoomSnapshot("room-gap")?.appliedLatestSeq === 1, 1_000);
+
+  const sendPromise = client.sendMessage("room-gap", "latest-gap");
+  transport.resolvePendingSend("room-gap", "latest-gap", 3);
+  await sendPromise;
+
+  await waitUntil(() => client.getRoomSnapshot("room-gap")?.appliedLatestSeq === 3, 2_000);
+
+  const snapshot = client.getRoomSnapshot("room-gap");
+  assert.ok(snapshot);
+  assert.deepEqual(
+    snapshot.items.filter((item) => item.state === "confirmed").map((item) => item.serverSeq),
+    [1, 2, 3]
+  );
+  assert.equal(snapshot.holes.length, 0);
+  assert.ok(transport.syncInvocations.filter((roomId) => roomId === "room-gap").length >= 2);
 
   client.dispose();
 });
