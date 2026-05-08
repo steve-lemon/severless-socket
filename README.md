@@ -133,6 +133,8 @@
   다른 AI 또는 자동화 에이전트가 이어서 작업할 때 참고할 작업 가이드
 - [docs/high-level-requirements.md](docs/high-level-requirements.md)
   구현 상세와 분리된 제품 수준 요구사항과 throttle 대응 재설계 방향
+- [docs/websocket-core-redesign-guide.md](docs/websocket-core-redesign-guide.md)
+  재개발과 최적화 관점에서 웹소켓 코어가 반드시 지원해야 할 핵심 기능, 문제점, 성능/내구성 검증 기준
 - [docs/mirror-sync-design.md](docs/mirror-sync-design.md)
   채팅형 데이터에 대한 mirror state + sync engine 기반 동기화 설계안
 - [docs/react-chat-sync.md](docs/react-chat-sync.md)
